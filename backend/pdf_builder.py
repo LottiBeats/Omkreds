@@ -710,6 +710,14 @@ def _dk(v, d=2):
     return f"{v:.{d}f}".replace(".", ",")
 
 
+def _flytning_sted(d, k):
+    """Ligger den største flytning inde i et fag, er der ingen knude at pege
+    på -- "Knude 1" var en understøtning."""
+    if d.get(f'max_{k}_elem') is not None:
+        return f"Element {d[f'max_{k}_elem']}, x = {_dk(d.get(f'max_{k}_x_m') or 0)} m"
+    return f"Knude {d[f'max_{k}_node']}"
+
+
 def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
     from calc_core import MH, S, T, TBL, N, FIG, H1
     d       = block["data"]
@@ -785,14 +793,9 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
     out.append(S("Hovedresultater"))
     rows = [
         ["Største vandrette flytning δ_x",
-         f"{_dk(summary['max_ux_mm'])} mm", f"Knude {summary['max_ux_node']}"],
+         f"{_dk(summary['max_ux_mm'])} mm", _flytning_sted(summary, 'ux')],
         ["Største lodrette flytning δ_y",
-         f"{_dk(summary['max_uy_mm'])} mm",
-         # Ligger den stoerste nedboejning inde i et fag, er der ingen knude
-         # at pege paa -- "Knude 1" var en understoetning.
-         (f"Element {summary['max_uy_elem']}, x = {_dk(summary.get('max_uy_x_m') or 0)} m"
-          if summary.get('max_uy_elem') is not None
-          else f"Knude {summary['max_uy_node']}")],
+         f"{_dk(summary['max_uy_mm'])} mm", _flytning_sted(summary, 'uy')],
         ["Største moment M",
          f"{_dk(summary['max_moment_kNm'])} kNm",
          f"Element {summary['max_moment_ele']}"],

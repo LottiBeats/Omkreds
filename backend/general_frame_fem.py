@@ -1729,18 +1729,12 @@ def summarise(nodes, elements, node_disps, node_reactions, ele_forces, supports,
                 max(abs(f[2]), abs(f[5])))
 
     # ── Max displacements ─────────────────────────────────────────────────────
-    max_ux = max((abs(node_disps[n['id']][0]) for n in nodes), default=0.0)
-    max_uy = max((abs(node_disps[n['id']][1]) for n in nodes), default=0.0)
-    # Nedhaenget MELLEM knuderne taeller med. En bjaelke med ét element pr. fag
-    # har kun understoetninger som knuder, saa max_uy over knuderne alene er
-    # nul -- ogsaa naar bjaelken er fuldt belastet.
-    _w_span, _w_el, _w_x = stoerste_nedboejning(
-        nodes, elements, ele_forces, ele_segs, node_disps)
-    _span_styrer = abs(_w_span) > max_uy
-    if _span_styrer:
-        max_uy = abs(_w_span)
-    node_max_ux = max(nodes, key=lambda n: abs(node_disps[n['id']][0]))
-    node_max_uy = max(nodes, key=lambda n: abs(node_disps[n['id']][1]))
+    # Globale komposanter, i knuderne og langs staengerne. En bjaelke med ét
+    # element pr. fag har kun understoetninger som knuder, saa nedhaenget
+    # mellem dem taeller med. Det maales i global x og y -- flytningen
+    # vinkelret paa stangen er VANDRET paa en soejle, og en portalrammes
+    # sideflytning stod foer som lodret nedboejning.
+    _u = stoerste_flytninger(nodes, elements, ele_forces, ele_segs, node_disps)
 
     # ── Max moment ────────────────────────────────────────────────────────────
     beam_eles = [el for el in elements if el.get('type', 'beam') == 'beam']
@@ -1871,13 +1865,7 @@ def summarise(nodes, elements, node_disps, node_reactions, ele_forces, supports,
 
     return {
         # Headline figures
-        'max_ux_mm':      round(max_ux * 1e3, 3),
-        'max_ux_node':    node_max_ux['id'],
-        'max_uy_mm':      round(max_uy * 1e3, 3),
-        'max_uy_node':    node_max_uy['id'],
-        # Hvor den stoerste nedboejning ligger, naar den ligger inde i et fag.
-        'max_uy_elem':    _w_el if _span_styrer else None,
-        'max_uy_x_m':     round(_w_x, 3) if _span_styrer else None,
+        **flytning_felter(_u),
         'max_moment_kNm': round(max_M, 3),
         'max_moment_ele': el_max_M['id'] if el_max_M else None,
         'max_shear_kN':   round(max_V, 3),
@@ -1995,47 +1983,104 @@ def lasttabel(loads, elements, load_cases=None):
     return rows
 
 
-def nedboejning_langs_stang(el, pl, segs, dict_nodes, node_disps):
+def flytninger_langs_stang(el, pl, segs, dict_nodes, node_disps):
     """
-    Bjaelkens boejningslinje i GLOBALE koordinater, som en liste af (x, y).
+    Stangens flytning i GLOBALE komposanter: [(s, ux, uy)] i m, hvor s er
+    afstanden fra i-enden.
 
     Knudeflytningerne giver korden; boejningslinjen giver nedhaenget imellem
-    dem. Uden det sidste er en bjaelke med ét element pr. fag flad -- alle dens
-    knuder er understoetninger, og der er ingen knude midt i faget at aflaese.
-    Det stod i brugerfladen som "max 0,0 mm" paa en fuldt belastet bjaelke.
+    dem. En gitterstang har kun korden.
     """
     import stanglaster as sl
 
     ni, nj = dict_nodes[el['ni']], dict_nodes[el['nj']]
-    xi, yi = float(ni['x']), float(ni['y'])
-    dx, dy = float(nj['x']) - xi, float(nj['y']) - yi
+    dx = float(nj['x']) - float(ni['x'])
+    dy = float(nj['y']) - float(ni['y'])
     L = math.hypot(dx, dy)
     if L < 1e-12:
         return []
     ca, sa = dx / L, dy / L
 
-    E = float(el.get('E_GPa', 210.0)) * 1e6        # GPa  -> kN/m2
-    I = float(el.get('Iz_cm4', 5000.0)) * 1e-8     # cm4  -> m4
-    segs_y, segs_x = segs or ([], [])
-    kurve = sl.boejningslinje(pl, L, segs_y, segs_x, E * I)
-
     di = node_disps.get(el['ni'], (0.0, 0.0, 0.0))
     dj = node_disps.get(el['nj'], (0.0, 0.0, 0.0))
-    # Knudeflytningerne projiceret paa den lokale tvaerretning (-sa, ca).
-    vi = -sa * float(di[0]) + ca * float(di[1])
-    vj = -sa * float(dj[0]) + ca * float(dj[1])
-    ui = ca * float(di[0]) + sa * float(di[1])
-    uj = ca * float(dj[0]) + sa * float(dj[1])
+    if pl is None or el.get('type', 'beam') != 'beam':
+        kurve = [(0.0, 0.0), (L, 0.0)]
+    else:
+        E = float(el.get('E_GPa', 210.0)) * 1e6        # GPa  -> kN/m2
+        I = float(el.get('Iz_cm4', 5000.0)) * 1e-8     # cm4  -> m4
+        segs_y, segs_x = segs or ([], [])
+        kurve = sl.boejningslinje(pl, L, segs_y, segs_x, E * I)
 
     ud = []
     for x, wb in kurve:
         t = x / L
-        v = vi + (vj - vi) * t + wb          # tvaers
-        u = ui + (uj - ui) * t               # langs
-        gx = xi + ca * (x + u) - sa * v
-        gy = yi + sa * (x + u) + ca * v
-        ud.append((gx, gy))
+        ux = float(di[0]) + (float(dj[0]) - float(di[0])) * t
+        uy = float(di[1]) + (float(dj[1]) - float(di[1])) * t
+        # Nedhaenget wb er i lokal y, (-sa, ca).
+        ud.append((x, ux - sa * wb, uy + ca * wb))
     return ud
+
+
+def stoerste_flytninger(nodes, elements, ele_forces, ele_segs, node_disps):
+    """
+    Den stoerste vandrette og lodrette flytning i konstruktionen, i knuderne
+    og langs staengerne:
+
+        {'ux': {'v': m med fortegn, 'node': id|None, 'elem': id|None, 'x': m},
+         'uy': {...}}
+
+    'elem' er kun sat, naar stedet ligger inde i et fag.
+    """
+    dn = {n['id']: n for n in nodes}
+    ud = {}
+    for i, k in enumerate(('ux', 'uy')):
+        n = max(nodes, key=lambda n: abs(node_disps[n['id']][i]))
+        ud[k] = {'v': float(node_disps[n['id']][i]), 'node': n['id'],
+                 'elem': None, 'x': 0.0}
+    for el in elements:
+        if el['id'] not in ele_forces or el['ni'] not in dn or el['nj'] not in dn:
+            continue
+        for x, *u in flytninger_langs_stang(el, ele_forces[el['id']],
+                                            (ele_segs or {}).get(el['id']),
+                                            dn, node_disps):
+            for v, k in zip(u, ('ux', 'uy')):
+                # Et slip, saa en knude ikke taber til sin egen stangende.
+                if abs(v) > abs(ud[k]['v']) * (1 + 1e-9) + 1e-12:
+                    ud[k] = {'v': v, 'node': ud[k]['node'],
+                             'elem': el['id'], 'x': x}
+    return ud
+
+
+def flytning_felter(u):
+    """stoerste_flytninger som de felter, brugerfladen og rapporten laeser."""
+    ud = {}
+    for k in ('ux', 'uy'):
+        d = u[k]
+        inde = d['elem'] is not None
+        ud[f'max_{k}_mm'] = round(abs(d['v']) * 1e3, 3)
+        ud[f'max_{k}_node'] = d['node']
+        # Hvor den stoerste flytning ligger, naar den ligger inde i et fag.
+        ud[f'max_{k}_elem'] = d['elem']
+        ud[f'max_{k}_x_m'] = round(d['x'], 3) if inde else None
+    return ud
+
+
+def nedboejning_langs_stang(el, pl, segs, dict_nodes, node_disps):
+    """
+    Bjaelkens boejningslinje i GLOBALE koordinater, som en liste af (x, y).
+
+    Uden nedhaenget mellem knuderne er en bjaelke med ét element pr. fag flad
+    -- alle dens knuder er understoetninger, og der er ingen knude midt i
+    faget at aflaese. Det stod i brugerfladen som "max 0,0 mm" paa en fuldt
+    belastet bjaelke.
+    """
+    ni, nj = dict_nodes[el['ni']], dict_nodes[el['nj']]
+    xi, yi = float(ni['x']), float(ni['y'])
+    dx, dy = float(nj['x']) - xi, float(nj['y']) - yi
+    L = math.hypot(dx, dy)
+    return [(xi + dx * s / L + ux, yi + dy * s / L + uy)
+            for s, ux, uy in flytninger_langs_stang(el, pl, segs, dict_nodes,
+                                                    node_disps)]
 
 
 def stoerste_nedboejning(nodes, elements, ele_forces, ele_segs, node_disps):
