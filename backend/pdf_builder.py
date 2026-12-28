@@ -710,6 +710,14 @@ def _dk(v, d=2):
     return f"{v:.{d}f}".replace(".", ",")
 
 
+def _flytning_sted(d, k):
+    """Ligger den største flytning inde i et fag, er der ingen knude at pege
+    på -- "Knude 1" var en understøtning."""
+    if d.get(f'max_{k}_elem') is not None:
+        return f"Element {d[f'max_{k}_elem']}, x = {_dk(d.get(f'max_{k}_x_m') or 0)} m"
+    return f"Knude {d[f'max_{k}_node']}"
+
+
 def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
     from calc_core import MH, S, T, TBL, N, FIG, H1
     d       = block["data"]
@@ -739,7 +747,8 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
         figs, tmp_files,
         [
             "Statisk model og last",
-            _cap("Deformeret form",
+            _cap("Deformeret form" + (f", {summary['kombination']}"
+                                      if summary.get('kombination') else ""),
                  max(abs(summary.get('max_ux_mm') or 0.0),
                      abs(summary.get('max_uy_mm') or 0.0)), "mm", dec=1),
             _cap("Momentkurve", summary.get('max_moment_kNm'), "kNm",
@@ -782,33 +791,37 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
         )
 
     # ── Headline results ─────────────────────────────────────────────────────
+    # Flytningen er anvendelsens, når den er regnet; snitkræfterne er brudgrænsens.
+    # Uden kombinationen ved siden af kunne de to ikke skelnes. Gemte resultater
+    # fra før har ikke felterne og viser det, de havde.
     out.append(S("Hovedresultater"))
+    flyt = summary.get("flytning") or summary
+    komb = summary.get("kombination") or "—"
+    art  = f" ({flyt['situation_tekst']})" if flyt.get("situation_tekst") else ""
     rows = [
-        ["Største vandrette flytning δ_x",
-         f"{_dk(summary['max_ux_mm'])} mm", f"Knude {summary['max_ux_node']}"],
-        ["Største lodrette flytning δ_y",
-         f"{_dk(summary['max_uy_mm'])} mm",
-         # Ligger den stoerste nedboejning inde i et fag, er der ingen knude
-         # at pege paa -- "Knude 1" var en understoetning.
-         (f"Element {summary['max_uy_elem']}, x = {_dk(summary.get('max_uy_x_m') or 0)} m"
-          if summary.get('max_uy_elem') is not None
-          else f"Knude {summary['max_uy_node']}")],
-        ["Største moment M",
-         f"{_dk(summary['max_moment_kNm'])} kNm",
-         f"Element {summary['max_moment_ele']}"],
+        [f"Største {ord_} flytning {tegn}{art}",
+         f"{_dk(flyt[f'max_{k}_mm'])} mm", _flytning_sted(flyt, k),
+         flyt.get(f"{k}_kombination") or komb]
+        for k, ord_, tegn in (("ux", "vandrette", "δ_x"), ("uy", "lodrette", "δ_y"))
     ]
+    rows.append(["Største moment M",
+                 f"{_dk(summary['max_moment_kNm'])} kNm",
+                 f"Element {summary['max_moment_ele']}", komb])
     # V og N stod kun i elementtabellen, hvor de skulle findes blandt alt
     # andet — men det er dem eftervisningen falder på lige så ofte som på M.
     if summary.get('max_shear_ele') is not None:
         rows.append(["Største forskydning V",
                      f"{_dk(summary['max_shear_kN'])} kN",
-                     f"Element {summary['max_shear_ele']}"])
+                     f"Element {summary['max_shear_ele']}", komb])
     if summary.get('max_axial_ele') is not None:
         N_Ed = float(summary.get('max_axial_kN') or 0.0)
         rows.append(["Største normalkraft N",
                      f"{_dk(N_Ed)} kN ({'træk' if N_Ed > 0 else 'tryk'})",
-                     f"Element {summary['max_axial_ele']}"])
-    out.append(TBL(["Resultat", "Værdi", "Placering"], rows))
+                     f"Element {summary['max_axial_ele']}", komb])
+    out.append(TBL(["Resultat", "Værdi", "Placering", "Kombination"], rows))
+
+    # ── Nedbøjning ───────────────────────────────────────────────────────────
+    out += summary.get("sls_blokke") or []
 
     # ── Applied loads ─────────────────────────────────────────────────────────
     loads_table = summary.get("loads_table", [])
@@ -846,7 +859,9 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
             "N: normalkraft (+ træk)  V: forskydning  M: moment.  "
             "M_max er det største moment et vilkårligt sted langs elementet, "
             "og x angiver hvor. På et element med linjelast ligger maksimum "
-            "mellem knuderne — det er den værdi, eftervisningen regner med."
+            "mellem knuderne — det er den værdi, eftervisningen regner med. "
+            "Deformationerne er regnet med forskydningsdeformation for "
+            "stænger med valgt tværsnit."
         ))
         out.append(TBL(
             ["Elem", "Type", "L (m)", "A (cm²)", "Iz (cm⁴)",
@@ -871,6 +886,8 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
     node_table = summary.get("node_disp_table", [])
     if node_table:
         out.append(S("Knudeflytninger"))
+        if summary.get("kombination"):
+            out.append(T(f"Kombination: {summary['kombination']}."))
         out.append(TBL(
             ["Node", "x (m)", "y (m)", "δ_x (mm)", "δ_y (mm)", "θ_z (mrad)"],
             [

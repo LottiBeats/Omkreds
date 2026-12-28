@@ -350,10 +350,19 @@ def test_tallene_er_de_samme_som_da_alt_blev_tegnet(koersel):
 
     Det er den egentlige risiko ved at holde op med at tegne: at figurerne var
     det, der udregnede noget. De skal være en gengivelse, ikke et led.
+
+    M i rieglens midte, håndberegnet med forskydningsdeformation (q = 1,0·2,4 +
+    1,5·4,0 = 8,4 kN/m, GL28h: E/G = 12,6/0,65 = 19,38):
+      φ_søjle = 1,2·19,38·(0,36/3)² = 0,335
+      K_søjle = (4 + φ)/(1 + φ)·EI_s/h = 3,247·0,01555 = 0,0505 (relativt)
+      K_riegel = 2·EI_r/L = 0,0304 (symmetrisk, uafhængig af φ)
+      M_hjørne = q·L²/12·K_s/(K_s + K_r) = 25,2·0,6244 = 15,74
+      M_midte = q·L²/8 − 15,74 = 22,06; aksial forkortelse giver +0,04.
+    Uden forskydning (φ = 0): 25,2·0,6719 = 16,93 og 20,87, som testen havde før.
     """
     s = koersel['_summary']
     assert len([c for c in s['combinations'] if not c.startswith('SLS')]) == 11
-    assert s['envelope']['1']['M_max_kNm'] == pytest.approx(20.92, abs=0.05)
+    assert s['envelope']['1']['M_max_kNm'] == pytest.approx(22.10, abs=0.05)
     assert s['envelope']['2']['N_max_kN'] == pytest.approx(25.37, abs=0.05)
 
 
@@ -363,8 +372,8 @@ def test_tallene_er_de_samme_som_da_alt_blev_tegnet(koersel):
 # vindlast med ψ₀ = 0,3 ændrer næsten ingenting ved snitkraften, men løfter
 # k_mod fra 0,90 til 1,10 — altså bæreevnen med 22 %.
 #
-# Målt på denne ramme: med vind er M = 20,88 kNm og M/k_mod = 18,99. Uden vind
-# er M = 20,92 og M/k_mod = 23,24. Uden den kombination er eftervisningen 22 %
+# Målt på denne ramme: med vind er M/k_mod = 20,05. Uden vind er
+# M = 22,10 kNm og M/k_mod = 24,56. Uden den kombination er eftervisningen 22 %
 # for gunstig, og alle tallene i den ser normale ud.
 
 _KMOD_AK1 = {'permanent': 0.60, 'long': 0.70, 'medium': 0.80,
@@ -419,17 +428,20 @@ def test_varianten_bliver_dimensionsgivende_for_trae(client):
     assert trae['duration'] == 'short'
 
 
-def test_uden_varianterne_vaelges_den_gunstigere_kombination(client):
-    """Det, der var galt: den med vind vinder, fordi k_mod er 1,10."""
+def test_uden_varianterne_er_sneen_alene_stadig_med(client):
+    """Den medvirkende vind udelades også som gunstig last (γ_Q = 0, EN 1990
+    tabel A1.2), så kombinationen uden vind findes uanset k_mod-tilvalget. Før
+    vandt den med vind, fordi k_mod er 1,10."""
     r = client.post('/calc/general-frame-fem', json=dict(
         MODEL, title='Portalramme', loads=LASTER, load_cases=LASTTILFAELDE,
         service_class=1, kmod_varianter=False))
     trae = r.json()['_summary']['timber_envelope']['1']['1']
-    assert trae['duration'] == 'instant'
+    assert trae['duration'] == 'short'
 
 
-def test_forskellen_er_de_22_procent(client):
-    """M/k_mod med og uden varianterne — forskellen skal være reel."""
+def test_m_over_k_mod_er_den_samme_med_og_uden_varianterne(client):
+    """Sneen alene er dimensionsgivende i begge: 22,10/0,90 = 24,56. Før gav
+    kørslen uden varianterne 22,10/1,10 = 20,09, altså 22 % for lidt."""
     ud = {}
     for flag in (False, True):
         r = client.post('/calc/general-frame-fem', json=dict(
@@ -438,9 +450,8 @@ def test_forskellen_er_de_22_procent(client):
         t = r.json()['_summary']['timber_envelope']['1']['1']
         ud[flag] = abs(t['M_Ed_kNm']) / _KMOD_AK1[t['duration']]
 
-    assert ud[True] > ud[False] * 1.15, ud
-    assert ud[True] == pytest.approx(23.2, abs=0.3)
-    assert ud[False] == pytest.approx(19.0, abs=0.3)
+    assert ud[True] == pytest.approx(22.10 / 0.90, abs=0.3)
+    assert ud[False] == pytest.approx(22.10 / 0.90, abs=0.3)
 
 
 # ── 7. Anvendelsesgrænsetilstanden fra lasttilfældene ───────────────────────

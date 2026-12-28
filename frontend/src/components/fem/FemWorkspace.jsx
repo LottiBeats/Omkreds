@@ -2097,7 +2097,7 @@ export default function FemWorkspace({
           <div className="fem-legend fem-defl">
             {Object.entries(nedb).filter(([k]) => k && k.startsWith('sls')).map(([k, v]) => {
               const el = model.elements.find(e => e.id === v.elem_id)
-              const L = el ? memberSpan(model, el) : 0
+              const L = v.L_m ?? (el ? memberSpan(model, el) : 0)
               return (
                 <span key={k} title={v.combo}>
                   <b>{SITUATION_LABEL[k] ?? k}</b> w<sub>inst</sub> = {fmt(Math.abs(v.w_mm), 1)} mm
@@ -2112,7 +2112,7 @@ export default function FemWorkspace({
                 {' '}(k<sub>def</sub> = {fmt(summary.sls.k_def, 2)}, ψ<sub>2</sub> = {fmt(summary.sls.psi_2, 1)})
               </span>
             ) : (
-              <small>Uden krybning (k<sub>def</sub>).</small>
+              <small>{summary?.sls_fejl ?? <>Uden krybning (k<sub>def</sub>).</>}</small>
             )}
           </div>
         )}

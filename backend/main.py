@@ -1416,6 +1416,7 @@ class TimberBeamInput(BaseModel):
     timber_grade:   str   = "C24"
     service_class:  int   = 1
     load_duration:  str   = "medium"
+    load_duration_V: str | None = None   # forskydningens varighed (FEM), None: som momentets
     # None: DK NA efter materialet -- 1,35 konstruktionstræ, 1,30 limtræ.
     gamma_M:        float | None = None
     # K_FI efter DS/EN 1990 DK NA: CC1 = 0,9 · CC2 = 1,0 · CC3 = 1,1.
@@ -1481,6 +1482,7 @@ def calc_timber_beam(data: TimberBeamInput):
             timber_grade  = data.timber_grade,
             service_class = data.service_class,
             load_duration = data.load_duration,
+            load_duration_V = data.load_duration_V,
             gamma_M       = data.gamma_M,
             K_FI          = data.K_FI,
             design_situation = data.design_situation,
@@ -2898,6 +2900,19 @@ def preview_general_frame_fem(data: GenFrameFemInput):
                             detail=str(exc) + "\n" + traceback.format_exc())
 
 
+def _afsnit_ind(ele_segs):
+    """
+    Lastafsnittene fra et gemt resultat: {elem_id: (segs_y, segs_x)}.
+
+    None, naar de ikke er sendt med (et resultat fra foer de fandtes): saa
+    falder tegningen tilbage paa ele_udl.
+    """
+    if not ele_segs:
+        return None
+    return {int(k): tuple([tuple(float(t) for t in s) for s in akse] for akse in v)
+            for k, v in ele_segs.items() if len(v) == 2}
+
+
 class GenFrameRedrawInput(BaseModel):
     """
     Everything the diagrams need and nothing the solver needs.
@@ -2911,6 +2926,9 @@ class GenFrameRedrawInput(BaseModel):
     supports:   list[GenFrameSupportIn]  = []
     ele_forces: dict[str, list[float]]   = {}   # {elem_id: [Ni,Vi,Mi,Nj,Vj,Mj]}
     ele_udl:    dict[str, list[float]]   = {}   # {elem_id: [wy, wx]} as eleLoad
+    # {elem_id: [segs_y, segs_x]}, segment = [w1, w2, a, b]. Partial, trapezoidal
+    # and point loads exist only here; ele_udl is (0, 0) for them.
+    ele_segs:   dict[str, list[list[list[float]]]] = {}
     node_disps: dict[str, list[float]]   = {}   # {node_id: [ux, uy, rz]}
     scale:      float                    = 1.0
 
@@ -2945,7 +2963,8 @@ def redraw_general_frame_fem(data: GenFrameRedrawInput):
 
         return {"_figs_b64": render_all(nodes, elements, supports, ele_forces,
                                         ele_udl, node_disps, ref_size,
-                                        scale=scale)}
+                                        scale=scale,
+                                        ele_segs=_afsnit_ind(data.ele_segs))}
     except Exception as exc:
         raise HTTPException(status_code=422,
                             detail=str(exc) + "\n" + traceback.format_exc())
@@ -2957,6 +2976,7 @@ class GenFrameOverlaySerie(BaseModel):
     navn:       str                    = ""
     ele_forces: dict[str, list[float]] = {}
     ele_udl:    dict[str, list[float]] = {}
+    ele_segs:   dict[str, list[list[list[float]]]] = {}   # som i GenFrameRedrawInput
 
 
 class GenFrameOverlayInput(BaseModel):
@@ -3005,6 +3025,7 @@ def overlay_general_frame_fem(data: GenFrameOverlayInput):
             'ele_forces': {int(k): list(v) for k, v in s.ele_forces.items()},
             'ele_udl':    {int(k): (float(v[0]), float(v[1]))
                            for k, v in s.ele_udl.items() if len(v) >= 2},
+            'ele_segs':   _afsnit_ind(s.ele_segs),
         } for i, s in enumerate(data.serier)]
 
         xs = [n['x'] for n in nodes]; ys = [n['y'] for n in nodes]
@@ -3040,10 +3061,12 @@ def _kombiner_modellens_laster(loads, load_cases, method,
         from frame_load_cases import egne_kombinationer
         auto = [] if (kun_egne and egne) else kombinationer_af_tilfaelde(
             load_cases, loads, method, consequence_class, gunstig_egenlast,
-            kmod_varianter=kmod_varianter, anvendelse=True)
+            kmod_varianter=kmod_varianter, anvendelse=True,
+            gunstig_variabel=True)
         return auto + egne_kombinationer(load_cases, loads, egne or [])
     return kombinationer_fra_laster(
-        loads, method, consequence_class, gunstig_egenlast=gunstig_egenlast)
+        loads, method, consequence_class, gunstig_egenlast=gunstig_egenlast,
+        gunstig_variabel=True)
 
 
 class GenFrameKombiInput(BaseModel):
@@ -3161,10 +3184,12 @@ def calc_general_frame_fem(data: GenFrameFemInput):
         from general_frame_fem import (ModelError, solve, solve_combinations,
                                        make_figures, summarise, plot_model,
                                        compute_buckling_lengths, compute_alpha_cr,
-                                       validate_model, stoerste_nedboejning,
+                                       validate_model,
+                                       flytning_pr_situation, vaelg_flytning,
                                        saml_charnierer)
         from section_resolver import apply_sections
         from calc_core import S, T, N, TBL, CALC_ROW, CheckContext
+        from pdf_builder import _flytning_sted
         import math
 
         nodes    = [n.model_dump() for n in data.nodes]
@@ -3315,6 +3340,11 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 # En figur, der ikke kan tegnes, maa ikke vaelte beregningen.
                 pass
 
+        def _sls_fejl(exc):
+            summary['sls_fejl'] = ('Nedbøjningen i anvendelsesgrænsetilstanden '
+                                   f'kunne ikke beregnes: {exc}')
+            return [S('Anvendelsesgrænsetilstand'), N(summary['sls_fejl'])]
+
         def _sls_afsnit():
             """
             Anvendelsesgraensetilstanden: nedboejningen af de KARAKTERISTISKE
@@ -3341,13 +3371,12 @@ def calc_general_frame_fem(data: GenFrameFemInput):
             #  2. loads_sls_G/Q fra brugerfladen, naar lasterne kommer fra en
             #     lastkombinationsblok.
             #  3. Ingen af delene -- saa er der ingen SLS at regne.
-            sls_variabel_navn = ''
             if data.load_cases:
                 from frame_load_cases import sls_saet
                 lg, saet = sls_saet(
                     [t.model_dump() for t in data.load_cases],
                     paasatte_laster)
-                if not saet:
+                if not saet and not lg:
                     return [], None
             elif data.loads_sls_G or data.loads_sls_Q:
                 lg = [l.model_dump() for l in data.loads_sls_G]
@@ -3356,105 +3385,139 @@ def calc_general_frame_fem(data: GenFrameFemInput):
             else:
                 return [], None
 
+            import nedboejning as nb
+            from general_frame_fem import flytning_felter, stoerste_flytninger
+            from timber_grades import K_DEF
+
+            def _er_trae(e):
+                mat = e.get('material')
+                return mat == 'timber' or (
+                    mat is None and float(e.get('E_GPa', 210.0)) < 30.0)
+
+            def _k_def(e):
+                # Krybningen foelger materialet i det punkt, der regnes paa.
+                # En staalstang har ingen, heller ikke ved siden af en i trae.
+                return K_DEF.get(data.service_class, 0.80) if _er_trae(e) else 0.0
+
             try:
                 rG = solve(nodes, elements, supports, lg, equal_dofs)
-                wG, elG, xG = stoerste_nedboejning(
-                    nodes, elements, rG['ele_forces'], rG.get('ele_segs'),
-                    rG['node_disps'])
+                # Hvilken variabel kombination der er vaerst kan ikke gaettes
+                # -- vind kan loefte dér, hvor sne trykker -- og en lineaer
+                # loesning er millisekunder.
+                poster = [{**post, 'res': solve(nodes, elements, supports,
+                                                post['laster'], equal_dofs),
+                           'res_kryb': (solve(nodes, elements, supports,
+                                              post['kryb'], equal_dofs)
+                                        if post.get('kryb') else None)}
+                          for post in saet]
+                spaend = nb.Spaend(nodes, elements, supports, equal_dofs)
+                w = nb.vaerste_nedboejning(spaend, rG, poster, _k_def)
 
-                # Den vaerste af de variable kombinationer. At gaette hvilken
-                # der giver den stoerste nedboejning er ikke muligt -- vind
-                # kan loefte dér, hvor sne trykker -- og en lineaer loesning
-                # er millisekunder.
-                wQ, elQ, xQ, p2 = 0.0, None, 0.0, 0.0
-                for post in saet:
-                    rQ = solve(nodes, elements, supports, post['laster'],
-                               equal_dofs)
-                    w, el, x = stoerste_nedboejning(
-                        nodes, elements, rQ['ele_forces'], rQ.get('ele_segs'),
-                        rQ['node_disps'])
-                    if abs(w) > abs(wQ):
-                        wQ, elQ, xQ = w, el, x
-                        p2 = float(post.get('psi_2') or 0.0)
-                        sls_variabel_navn = post['navn']
-            except Exception:
+                # Hele konstruktionens flytning under den karakteristiske last.
+                sum_flyt = None
+                for post in poster or [{'res': {
+                        'node_disps': {n: [0.0] * 3 for n in rG['node_disps']},
+                        'ele_forces': {e: [0.0] * 6 for e in rG['ele_forces']}}}]:
+                    kn = {n: [x + y for x, y in zip(rG['node_disps'][n],
+                                                    post['res']['node_disps'][n])]
+                          for n in rG['node_disps']}
+                    st = {e: [x + y for x, y in zip(rG['ele_forces'][e],
+                                                    post['res']['ele_forces'][e])]
+                          for e in rG['ele_forces']}
+                    sg = {e: tuple(list((rG.get('ele_segs') or {}).get(e, ([], []))[i])
+                                   + list((post['res'].get('ele_segs') or {}).get(e, ([], []))[i])
+                                   for i in (0, 1)) for e in st}
+                    f = flytning_felter(stoerste_flytninger(
+                        nodes, elements, st, sg, kn))
+                    if sum_flyt is None:
+                        sum_flyt = dict(f)
+                    for kk in ('ux', 'uy'):
+                        if f[f'max_{kk}_mm'] > sum_flyt[f'max_{kk}_mm']:
+                            sum_flyt[f'max_{kk}_mm'] = f[f'max_{kk}_mm']
+            except Exception as exc:
+                # Afsnittet maa ikke forsvinde i stilhed: saa ligner en
+                # manglende nedboejning en, der ikke skulle eftervises.
+                return _sls_fejl(exc), None
+            if not w:
                 return [], None
 
-            # Spaendet maales paa det led, hvor nedboejningen er stoerst -- og
-            # det er ogsaa dets materiale, der afgoer krybningen. Foer fik en
-            # staalramme traeets k_def (0,6) og en w_fin, staal ikke har.
-            _dn = {n['id']: n for n in nodes}
-            _el = next((e for e in elements if e['id'] == (elG or elQ)), None)
-            _mat = (_el or {}).get('material')
-            er_trae = _mat == 'timber' or (
-                _mat is None and float((_el or {}).get('E_GPa', 210.0)) < 30.0)
-            if er_trae:
-                from timber_grades import K_DEF
-                k_def = K_DEF.get(data.service_class, 0.80)
-            else:
-                k_def = 0.0
+            wi, wf = w['inst'], w['fin']
+            er_trae = _er_trae(wf['element'])
+            _mm = lambda v: f'{v * 1e3 + 0.0:.2f} mm'.replace('.', ',')
+            _m = lambda v: f'{v:.2f} m'.replace('.', ',')
 
-            w_inst = abs(wG) + abs(wQ)
-            w_fin  = abs(wG) * (1 + k_def) + abs(wQ) * (1 + p2 * k_def)
-
-            L_ref = 0.0
-            if _el is not None:
-                _ni, _nj = _dn.get(_el['ni']), _dn.get(_el['nj'])
-                if _ni and _nj:
-                    L_ref = math.hypot(float(_nj['x']) - float(_ni['x']),
-                                       float(_nj['y']) - float(_ni['y']))
+            def _sted(d):
+                return (('udkraget ' if d['udkraget'] else 'spænd ') + _m(d['L'])
+                        + f", stang {d['elem_id']} ved x = {_m(d['x_m'])}")
 
             b = [S('Anvendelsesgrænsetilstand — EN 1995-1-1 §7.2' if er_trae
                    else 'Anvendelsesgrænsetilstand — EN 1990 A1.4')]
             if not er_trae:
-                b.append(T('Den største nedbøjning ligger i en stålstang. Stål '
-                           'kryber ikke, så k_def = 0 og w_fin = w_inst.'))
-            if sls_variabel_navn:
+                b.append(T('Den dimensionsgivende nedbøjning ligger i en '
+                           'stålstang. Stål kryber ikke, så k_def = 0 og '
+                           'w_fin = w_inst.'))
+            if data.load_cases:
                 b.append(T(
                     'Dimensionsgivende karakteristisk kombination: '
-                    + sls_variabel_navn + '. Den er fundet ved at regne hver '
-                    'af de karakteristiske kombinationer igennem og tage den '
-                    'største nedbøjning — hvilken der bliver værst kan ikke '
-                    'afgøres på forhånd, fordi vind kan løfte dér, hvor sne '
-                    'trykker.'))
+                    + wi['navn'] + '. Den er fundet ved at regne hver '
+                    'af de karakteristiske kombinationer igennem og tage den, '
+                    'hvor nedbøjningen er størst i forhold til spændet.'))
             b += [
-                 T('Lasterne er påsat igen med deres karakteristiske værdier. '
-                   'Analysen er lineær, så den permanente og den variable del '
-                   'kan holdes hver for sig'
-                   + (' — det kræver §2.2.3(5), fordi den '
-                      'permanente del kryber fuldt og den variable kun med sin '
-                      'kvasi-permanente andel.' if er_trae else '.')),
-                 CALC_ROW('w_inst,G', '= nedbøjning af G_k alene',
-                          f'{abs(wG) * 1e3:.2f} mm'.replace('.', ',')),
-                 CALC_ROW('w_inst,Q', '= nedbøjning af Q_k alene',
-                          f'{abs(wQ) * 1e3:.2f} mm'.replace('.', ',')),
-                 CALC_ROW('w_inst', '= w_inst,G + w_inst,Q',
-                          f'{w_inst * 1e3:.2f} mm'.replace('.', ',')),
+                 T('Nedbøjningen er stangens udbøjning fra den rette linje '
+                   'mellem dens holdepunkter (understøtninger og knuder, hvor '
+                   'andre stænger er sat på). For et udkraget stykke måles den '
+                   'fra holdepunktet. Den permanente og den variable del er '
+                   'lagt sammen med fortegn i det samme punkt.'),
+                 CALC_ROW('Sted', 'størst w_inst i forhold til længden', _sted(wi)),
+                 CALC_ROW('w_inst,G', '= nedbøjning af G_k i punktet', _mm(wi['wG'])),
+                 CALC_ROW('w_inst,Q', '= nedbøjning af Q_k i punktet', _mm(wi['wQ'])),
+                 CALC_ROW('w_inst', '= w_inst,G + w_inst,Q', _mm(wi['w']))]
+            samme = (wi['elem_id'], wi['x_m'], wi['navn'], wi['L']) == (
+                wf['elem_id'], wf['x_m'], wf['navn'], wf['L'])
+            if not samme:
+                b += [CALC_ROW('Sted, w_fin', 'størst w_fin i forhold til længden',
+                               _sted(wf) + f" ({wf['navn']})"),
+                      CALC_ROW('w_G', '= nedbøjning af G_k i punktet', _mm(wf['wG'])),
+                      CALC_ROW('w_Q', '= nedbøjning af Q_k i punktet', _mm(wf['wQ']))]
+            b += [
                  CALC_ROW('k_def', f'krybefaktor, anvendelsesklasse {data.service_class}',
-                          f'{k_def:.2f}'.replace('.', ',')),
-                 CALC_ROW('ψ₂', 'kvasi-permanent faktor',
-                          f'{p2:.2f}'.replace('.', ',')),
-                 CALC_ROW('w_fin', '= w_G·(1 + k_def) + w_Q·(1 + ψ₂·k_def)',
-                          f'{w_fin * 1e3:.2f} mm'.replace('.', ','))]
+                          f"{wf['k_def']:.2f}".replace('.', ',')),
+                 CALC_ROW('w_Q,kvasi', '= Σ ψ₂,i·w_Q,i, den varige del af de variable laster',
+                          _mm(wf['wQP'])),
+                 CALC_ROW('w_fin', '= w_G·(1 + k_def) + w_Q + k_def·w_Q,kvasi',
+                          _mm(wf['w']))]
 
-            if L_ref > 0:
-                gr_i = L_ref / data.limit_inst
-                gr_n = L_ref / data.limit_net_fin
-                b += [CALC_ROW(f'L/{data.limit_inst}', 'grænse for w_inst',
-                               f'{gr_i * 1e3:.2f} mm'.replace('.', ',')),
-                      CALC_ROW(f'L/{data.limit_net_fin}', 'grænse for w_net,fin',
-                               f'{gr_n * 1e3:.2f} mm'.replace('.', ','))]
-                cc = CheckContext()
-                b.append(cc.check(f'Nedbøjning: w_inst / (L/{data.limit_inst})',
-                                  w_inst * m, gr_i * m))
-                b.append(cc.check(f'Nedbøjning: w_fin / (L/{data.limit_net_fin})',
-                                  w_fin * m, gr_n * m))
+            gr_i = wi['L'] / data.limit_inst
+            gr_n = wf['L'] / data.limit_net_fin
+            b += [CALC_ROW(f'L/{data.limit_inst}', 'grænse for w_inst', _mm(gr_i)),
+                  CALC_ROW(f'L/{data.limit_net_fin}', 'grænse for w_net,fin', _mm(gr_n))]
+            cc = CheckContext()
+            b.append(cc.check(f'Nedbøjning: w_inst / (L/{data.limit_inst})',
+                              wi['w'] * m, gr_i * m))
+            b.append(cc.check(f'Nedbøjning: w_fin / (L/{data.limit_net_fin})',
+                              wf['w'] * m, gr_n * m))
+            if sum_flyt:
+                b += [CALC_ROW('δ_x', 'største sideflytning, karakteristisk',
+                               _mm(sum_flyt['max_ux_mm'] / 1e3)),
+                      CALC_ROW('δ_y', 'største lodrette flytning, karakteristisk',
+                               _mm(sum_flyt['max_uy_mm'] / 1e3)),
+                      T('δ_x og δ_y er hele konstruktionens flytning, med '
+                        'sideflytningen og det, stængerne flytter sig med '
+                        'deres understøttende stænger. De er ikke holdt mod '
+                        'grænserne ovenfor og skal vurderes særskilt.')]
 
-            return b, {'w_inst_G_mm': round(abs(wG) * 1e3, 3),
-                       'w_inst_Q_mm': round(abs(wQ) * 1e3, 3),
-                       'w_inst_mm':   round(w_inst * 1e3, 3),
-                       'w_fin_mm':    round(w_fin * 1e3, 3),
-                       'k_def': k_def, 'psi_2': p2}
+            return b, {'w_inst_G_mm': round(wi['wG'] * 1e3, 3),
+                       'w_inst_Q_mm': round(wi['wQ'] * 1e3, 3),
+                       'w_inst_mm':   round(wi['w'] * 1e3, 3),
+                       'w_fin_mm':    round(wf['w'] * 1e3, 3),
+                       'k_def': wf['k_def'], 'psi_2': wf['psi_2'],
+                       'L_ref_m': round(wi['L'], 4), 'L_fin_m': round(wf['L'], 4),
+                       'elem_id': wi['elem_id'], 'x_m': round(wi['x_m'], 3),
+                       'kombination': wi['navn'],
+                       'eta_inst': round(wi['w'] / gr_i, 4),
+                       'eta_fin': round(wf['w'] / gr_n, 4),
+                       'delta_x_mm': (sum_flyt or {}).get('max_ux_mm'),
+                       'delta_y_mm': (sum_flyt or {}).get('max_uy_mm')}
 
         def _udnyttelsesfigurer(res, varighed):
             """
@@ -3541,7 +3604,8 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 EI = float(el.get('E_GPa', 210.0)) * 1e6 * float(el.get('Iz_cm4', 5000.0)) * 1e-8
                 sy, sx = (r.get('ele_segs') or {}).get(eid, ([], []))
                 try:
-                    k = _sl.boejningslinje(pl, L, sy, sx, EI, n=96)
+                    k = _sl.boejningslinje(pl, L, sy, sx, EI, n=96,
+                                           GAv=_sl.forskydningsstivhed(el))
                 except Exception:
                     continue
                 ud[str(eid)] = [round(float(w), 7) for _, w in k[::6]]
@@ -3612,7 +3676,8 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                     nodes, elements, supports,
                     [{'navn':       r['name'],
                       'ele_forces': r['ele_forces'],
-                      'ele_udl':    r.get('ele_udl', {})}
+                      'ele_udl':    r.get('ele_udl', {}),
+                      'ele_segs':   r.get('ele_segs', {})}
                      for r in brud],
                     ref_size, scale)
 
@@ -3660,21 +3725,33 @@ def calc_general_frame_fem(data: GenFrameFemInput):
             # brand fra 'als_brand', nedboejning fra en 'sls_*'.
             summary['indhyldninger']     = indhyldninger
             # Nedboejningen hoerer til anvendelsen, og den maales langs
-            # stangen og ikke i knuderne: en tofagsbjaelke har nul flytning i
+            # spaendet fra korden mellem dets holdepunkter (nedboejning.py),
+            # samme maal som i anvendelsesafsnittet. Den maales langs stangen og ikke i knuderne: en tofagsbjaelke har nul flytning i
             # hver eneste knude, og det er ikke det samme som ingen
             # nedboejning.
+            import nedboejning as nb
+            spaend = nb.Spaend(nodes, elements, supports, equal_dofs)
             nedb = {}
             for r in all_results:
+                w = nb.vaerste_nedboejning(spaend, r, [])
+                if w is None:
+                    continue
+                w = w['inst']
                 sit = r.get('situation')
-                v, n_eid, n_x = stoerste_nedboejning(
-                    nodes, elements, r['ele_forces'],
-                    r.get('ele_segs') or {}, r['node_disps'])
-                tidl = nedb.get(sit)
-                if tidl is None or abs(v) > abs(tidl['w_mm'] / 1000.0):
-                    nedb[sit] = {'w_mm': round(v * 1000.0, 3),
-                                 'elem_id': n_eid, 'x_m': round(n_x, 3),
-                                 'combo': r['name']}
+                if sit not in nedb or w['forhold'] > nedb[sit][0]:
+                    nedb[sit] = (w['forhold'], {
+                        'w_mm': round(w['w'] * 1000.0, 3),
+                        'elem_id': w['elem_id'], 'x_m': round(w['x_m'], 3),
+                        'L_m': round(w['L'], 4), 'combo': r['name']})
+            nedb = {k: v[1] for k, v in nedb.items()}
             summary['nedboejning_pr_situation'] = nedb
+            # Snitkraefterne i hovedresultaterne er fra den dimensionsgivende
+            # brudkombination; flytningen er anvendelsens. Begge baerer navnet
+            # paa deres kombination.
+            summary['kombination'] = best_res['name']
+            summary['flytninger_pr_situation'] = flytning_pr_situation(
+                nodes, elements, all_results)
+            summary['flytning'] = vaelg_flytning(summary['flytninger_pr_situation'])
             summary['combinations']      = [r['name'] for r in all_results]
             summary['combo_figs']        = combo_figs   # [{name, figs:[defo,M,V,N], state}]
             # Reaktioner pr. lasttilfælde, karakteristisk (faktor 1,0): hvert
@@ -3790,14 +3867,30 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 nodes, elements, supports, res['ele_forces'],
                 res['node_reactions'], equal_dofs,
             )
+            # Lasterne, som de er sat paa: uden kombination og uden situation.
+            _paasat = 'De påsatte laster'
+            summary['kombination'] = _paasat
+            _f = flytning_pr_situation(nodes, elements, [{**res, 'name': _paasat}])['uls']
+            _f.update(situation=None, situation_tekst='')
+            # Kommer lasterne fra en lastkombinationsblok, er det brudlasten,
+            # der er sat paa, og G_k og Q_k foelger med ved siden af. Saa er
+            # nedboejningen den karakteristiske.
+            if data.loads_sls_G or data.loads_sls_Q:
+                _rk = solve(nodes, elements, supports,
+                            [l.model_dump() for l in data.loads_sls_G + data.loads_sls_Q],
+                            equal_dofs)
+                _f = flytning_pr_situation(nodes, elements, [
+                    {**_rk, 'name': 'G_k + Q_k',
+                     'situation': 'sls_karakteristisk'}])['sls_karakteristisk']
+            summary['flytning'] = _f
             result_blocks = [
                 S(data.title),
                 T(f"{len(nodes)} nodes · {len(elements)} elements"),
                 TBL(["Result", "Value", "Location"], [
-                    ["Max δ_x", f"{summary['max_ux_mm']:.2f} mm",
-                     f"node {summary['max_ux_node']}"],
-                    ["Max δ_y", f"{summary['max_uy_mm']:.2f} mm",
-                     f"node {summary['max_uy_node']}"],
+                    [f"Max δ_x ({_f['ux_kombination']})", f"{_f['max_ux_mm']:.2f} mm",
+                     _flytning_sted(_f, 'ux')],
+                    [f"Max δ_y ({_f['uy_kombination']})", f"{_f['max_uy_mm']:.2f} mm",
+                     _flytning_sted(_f, 'uy')],
                     ["Max M",   f"{summary['max_moment_kNm']:.2f} kNm",
                      f"element {summary['max_moment_ele']}"],
                 ]),
@@ -3811,8 +3904,13 @@ def calc_general_frame_fem(data: GenFrameFemInput):
         # Anvendelsesgraensetilstanden staar sidst i afsnittet, som i en
         # haandskrevet beregning: foerst braendes der igennem paa
         # brudgraensen, saa eftervises nedboejningen.
-        _sls_blokke, _sls_tal = _sls_afsnit()
+        try:
+            _sls_blokke, _sls_tal = _sls_afsnit()
+        except Exception as exc:
+            _sls_blokke, _sls_tal = _sls_fejl(exc), None
         if _sls_blokke:
+            # Rapporten tager afsnittet herfra.
+            summary['sls_blokke'] = _sls_blokke
             result_blocks = list(result_blocks) + _sls_blokke
             summary['sls'] = _sls_tal
 

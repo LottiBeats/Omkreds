@@ -13,6 +13,7 @@ All property values come from Euronorm tables.
 from __future__ import annotations
 
 import csv
+import math
 from functools import lru_cache
 from pathlib import Path
 
@@ -126,16 +127,36 @@ def estimate_i_major_m4_from_i_dims(h_mm: float, b_mm: float, tw_mm: float, tf_m
 STEEL_DENSITY_KG_M3 = 7850.0
 
 
+def steel_area_cm2(p: dict) -> tuple[float, str]:
+    """
+    (A [cm²], hvordan den er fremkommet) for et profil fra kataloget.
+
+        A = 2·b·t_f + (h − 2·t_f)·t_w + (4 − π)·r²
+
+    Vægten bruges kun for profiler uden kendt udrundingsradius (vinkelstål).
+    Tabellernes vægt er afrundet, så den giver et mindre nøjagtigt areal.
+    """
+    h, b, tw, tf = p['h_mm'], p['b_mm'], p['tw_mm'], p['tf_mm']
+    r = p.get('r_mm')
+    if r:
+        return ((2 * b * tf + (h - 2 * tf) * tw + (4 - math.pi) * r * r) / 100.0,
+                "af tværsnitsmålene med udrundinger")
+    weight = p.get('weight_kg_per_m') or 0.0
+    if weight > 0:
+        return (weight / STEEL_DENSITY_KG_M3 * 1e4,
+                "af vægten (m/ρ, ρ = 7850 kg/m³)")
+    return ((2 * b * tf + max(h - 2 * tf, 0.0) * tw) / 100.0,
+            "af tværsnitsmålene")
+
+
 def column_properties(designation: str) -> dict:
     """
     A og I_z til en I- eller H-profil, plus hvordan de er fremkommet.
 
-    A tages af vægten: A = m/ρ med ρ = 7850 kg/m³. Det rammer katalogværdien
-    på tredje ciffer, fordi vægten selv er målt på det virkelige tværsnit —
-    HEB120 giver 3401 mm², som er præcis den værdi, gennemregnede eksempler
-    bruger.
+    A regnes af målene med udrundinger, se steel_area_cm2. HEB120 giver
+    3401 mm², som er den værdi, gennemregnede eksempler bruger.
 
-    I_z regnes derimod af målene:
+    I_z regnes også af målene:
 
         I_z = 2·(t_f·b³/12) + (h − 2·t_f)·t_w³/12
 
@@ -146,13 +167,7 @@ def column_properties(designation: str) -> dict:
     p = get_steel_profile(designation)
     h, b, tw, tf = p['h_mm'], p['b_mm'], p['tw_mm'], p['tf_mm']
 
-    weight = p.get('weight_kg_per_m') or 0.0
-    if weight > 0:
-        A_cm2 = weight / STEEL_DENSITY_KG_M3 * 1e4
-        A_source = "af vægten (m/ρ, ρ = 7850 kg/m³)"
-    else:
-        A_cm2 = (2 * b * tf + (h - 2 * tf) * tw) / 100.0
-        A_source = "af tværsnitsmålene"
+    A_cm2, A_source = steel_area_cm2(p)
 
     Iz_mm4 = 2 * (tf * b ** 3 / 12.0) + (h - 2 * tf) * tw ** 3 / 12.0
 

@@ -361,11 +361,46 @@ def _psi0_medvirkende(ledende, t):
     Nyttelasten faar sin kategoris ψ₀ (A: 0,5, E: 0,8 ...) -- foer brugte
     brudgraensen fast 0,7, mens anvendelsesgraensen brugte kategorien, saa det
     samme tilfaelde blev regnet med to forskellige ψ₀. Sne under ledende vind
-    er stadig 0 efter DK NA tabel A1.1.
+    er stadig 0 efter DK NA tabel A1.1, og sne og vind under ledende lagerlast
+    (kategori E) er 0,6.
     """
     if ledende['kategori'] == 'wind' and t['kategori'] == 'snow':
         return 0.0
+    if (ledende['kategori'] == 'imposed' and ledende.get('nyttelastkategori') == 'E'
+            and t['kategori'] in ('snow', 'wind')):
+        return 0.6
     return _psi(t)[0]
+
+
+# Lager er langtidslast; tag, garage og sne er korttidslast (EN 1995-1-1 tabel
+# 2.2 med dansk NA). Samme klasser som load_combo._DURATION_MAP.
+_NYTTE_VARIGHED = {'E': 'long', 'F': 'short', 'G': 'short', 'H': 'short'}
+
+
+def _varighed(t):
+    """Lastvarighedsklassen for et tilfaelde."""
+    if t['kategori'] == 'imposed':
+        return _NYTTE_VARIGHED.get(t.get('nyttelastkategori'), 'medium')
+    return _TYPE_DURATION.get(t['kategori'], 'medium')
+
+
+def _udeladelser(medvirkende):
+    """
+    Delmaengderne af de medvirkende, den tomme foerst: hvilke der udelades.
+
+    En gunstig variabel last har gamma_Q = 0 (EN 1990 tabel A1.2). Om en last
+    er gunstig, afhaenger af stedet og snitkraften -- vindsuget aflaster sneen
+    paa rieglen og belaster soejlen -- saa det kan kun afgoeres ved at regne
+    kombinationen baade med og uden den. Indhyldningen tager den vaerste.
+    """
+    import itertools
+    if len(medvirkende) > 7:
+        raise ValueError(
+            f'{len(medvirkende) + 1} variable lasttilfælde kan virke samtidig, og det '
+            f'giver for mange kombinationer. Læg dem, der udelukker hinanden, i '
+            f'grupper, eller brug egne kombinationer.')
+    return [set(u) for n in range(len(medvirkende) + 1)
+            for u in itertools.combinations(medvirkende, n)]
 
 
 def _tilfaelde_fra_virkning(loads):
@@ -399,7 +434,7 @@ def _tilfaelde_fra_virkning(loads):
 
 
 def kombinationer_fra_laster(loads, method='6.10ab', consequence_class='CC2',
-                             gunstig_egenlast=True):
+                             gunstig_egenlast=True, gunstig_variabel=False):
     """
     Byg EN 1990-kombinationer af laster, der baerer virkning og variant.
 
@@ -413,14 +448,16 @@ def kombinationer_fra_laster(loads, method='6.10ab', consequence_class='CC2',
         return []
     tilfaelde, med_lc = _tilfaelde_fra_virkning(loads)
     return kombinationer_af_tilfaelde(tilfaelde, med_lc, method,
-                                      consequence_class, gunstig_egenlast)
+                                      consequence_class, gunstig_egenlast,
+                                      gunstig_variabel=gunstig_variabel)
 
 
 def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
                                consequence_class='CC2',
                                gunstig_egenlast=True,
                                kmod_varianter=False,
-                               anvendelse=False):
+                               anvendelse=False,
+                               gunstig_variabel=False):
     """
     EN 1990-kombinationer af navngivne lasttilfaelde.
 
@@ -433,6 +470,9 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
         {name, loads, governing_duration, factor_table, aktive}
     hvor factor_table er {tilfaeldets navn: faktor}. Tabellen er det, brugeren
     ser og kan rette; den er ikke et mellemresultat.
+
+    gunstig_variabel danner ogsaa kombinationerne, hvor gunstige medvirkende
+    er udeladt -- se _udeladelser.
     """
     tilfaelde = _normaliser_tilfaelde(load_cases)
     if not tilfaelde:
@@ -463,8 +503,9 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
 
     combos = []
     set_navne = set()
+    set_faktorer = set()
 
-    def _saml(navn, g_fac, faktorer, situation=None):
+    def _saml(navn, g_fac, faktorer, situation=None, variant=False):
         """faktorer: {tilfaeldets nr: faktor} for de variable, der indgaar."""
         ud = []
         tabel = {}
@@ -479,7 +520,7 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
                 ud += [_scale_load(l, f)
                        for l in laster_pr_tilfaelde.get(nr, [])]
                 varigheder.append(
-                    _TYPE_DURATION.get(pr_nr[nr]['kategori'], 'medium'))
+                    _varighed(pr_nr[nr]))
         governing = (max(varigheder, key=lambda d: _DURATION_RANK.get(d, 0))
                      if varigheder else 'permanent')
         # Samme navn er samme kombination: navnet baerer baade den ledende og
@@ -488,6 +529,13 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
         # rapporten og blive regnet to gange.
         if navn in set_navne:
             return
+        # En variant uden gunstige medvirkende kan vaere den samme som en
+        # k_mod-variant under et andet navn.
+        noegle = (situation, round(g_fac, 6), frozenset(
+            (nr, round(f, 6)) for nr, f in faktorer.items() if abs(f) > 1e-10))
+        if variant and noegle in set_faktorer:
+            return
+        set_faktorer.add(noegle)
         set_navne.add(navn)
         kombi = {'name': navn, 'loads': ud, 'factor_table': tabel,
                  'governing_duration': governing,
@@ -562,13 +610,13 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
             # faktisk flytter k_mod, og der er højst én pr. klasse.
             if kmod_varianter:
                 r_led = _DURATION_RANK.get(
-                    _TYPE_DURATION.get(ledende['kategori'], 'medium'), 0)
+                    _varighed(ledende), 0)
                 kortere = sorted({
                     _DURATION_RANK.get(
-                        _TYPE_DURATION.get(pr_nr[nr]['kategori'], 'medium'), 0)
+                        _varighed(pr_nr[nr]), 0)
                     for nr, f in faktorer.items()
                     if abs(f) > 1e-10 and _DURATION_RANK.get(
-                        _TYPE_DURATION.get(pr_nr[nr]['kategori'], 'medium'), 0) > r_led
+                        _varighed(pr_nr[nr]), 0) > r_led
                 }, reverse=True)
 
                 for graense in kortere:
@@ -576,7 +624,7 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
                     beholdt_dele = []
                     for nr, f in faktorer.items():
                         rang = _DURATION_RANK.get(
-                            _TYPE_DURATION.get(pr_nr[nr]['kategori'], 'medium'), 0)
+                            _varighed(pr_nr[nr]), 0)
                         # Den ledende bliver staaende uanset hvad -- den er
                         # det, kombinationen hedder efter.
                         if nr != ledende['nr'] and rang >= graense:
@@ -590,7 +638,7 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
                     # tilbage.
                     rester = [r_led] + [
                         _DURATION_RANK.get(
-                            _TYPE_DURATION.get(pr_nr[nr]['kategori'], 'medium'), 0)
+                            _varighed(pr_nr[nr]), 0)
                         for nr, f in skaaret.items() if abs(f) > 1e-10]
                     ny_rang = max(rester)
                     ny_varighed = next(k for k, v in _DURATION_RANK.items()
@@ -608,6 +656,24 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
                                    + ' + '.join(beholdt_dele))
                         _saml(navn_kg, _GAMMA_G_INF_B, dict(skaaret))
 
+    # ── 6.10b uden gunstige medvirkende ───────────────────────────────────
+    if gunstig_variabel:
+        g_vaerdier = [(g_b, '6.10b')]
+        if gunstig_egenlast and permanente and abs(g_b - _GAMMA_G_INF_B) > 1e-9:
+            g_vaerdier.append((_GAMMA_G_INF_B, '6.10b gunstig G'))
+        for valg in udvalg:
+            for ledende in valg:
+                fak = {t['nr']: round(_GAMMA_Q * kfi * (
+                    1.0 if t is ledende else _psi0_medvirkende(ledende, t)), 5)
+                    for t in valg}
+                med = [nr for nr, f in fak.items() if nr != ledende['nr'] and f > 1e-10]
+                for uden in _udeladelser(med)[1:]:
+                    rest = {nr: (0.0 if nr in uden else f) for nr, f in fak.items()}
+                    dele = [_led(f, pr_nr[nr]['navn']) for nr, f in rest.items() if f > 1e-10]
+                    for g, form in g_vaerdier:
+                        _saml(f"{form} ({ledende['navn']} leder): " + _led(g, 'G')
+                              + ' + ' + ' + '.join(dele), g, dict(rest), variant=True)
+
     # ── Anvendelsesgrænsetilstanden (DS/EN 1990 6.14b og 6.16b) ───────────
     #
     # Uden dem kan en model, der er belastet med lasttilfælde, ikke eftervise
@@ -617,22 +683,22 @@ def kombinationer_af_tilfaelde(load_cases, loads, method='6.10ab',
     if anvendelse:
         for valg in udvalg:
             for ledende in valg:
-                faktorer, dele = {}, []
-                for t in valg:
-                    if t['nr'] == ledende['nr']:
-                        faktorer[t['nr']] = 1.0
-                        dele.append(_led(1.0, t['navn']))
-                    else:
-                        psi0 = _psi(t)[0]
-                        faktorer[t['nr']] = psi0
-                        if psi0 > 0:
-                            dele.append(_led(psi0, t['navn']))
-                _saml(f"SLS kar. ({ledende['navn']} leder): " + _led(1.0, 'G') + ' + ' + ' + '.join(dele),
-                      1.0, faktorer, situation='sls_karakteristisk')
-            faktorer = {t['nr']: _psi(t)[2] for t in valg}
-            dele = [_led(f, pr_nr[nr]['navn']) for nr, f in faktorer.items() if f > 0]
-            _saml('SLS kvasi: ' + _led(1.0, 'G') + (' + ' + ' + '.join(dele) if dele else ''),
-                  1.0, faktorer, situation='sls_kvasi')
+                fak = {t['nr']: 1.0 if t is ledende else _psi0_medvirkende(ledende, t)
+                       for t in valg}
+                med = [nr for nr, f in fak.items() if nr != ledende['nr'] and f > 1e-10]
+                for uden in (_udeladelser(med) if gunstig_variabel else [set()]):
+                    faktorer = {nr: (0.0 if nr in uden else f) for nr, f in fak.items()}
+                    dele = [_led(f, pr_nr[nr]['navn']) for nr, f in faktorer.items() if f > 0]
+                    _saml(f"SLS kar. ({ledende['navn']} leder): " + _led(1.0, 'G') + ' + '
+                          + ' + '.join(dele), 1.0, faktorer,
+                          situation='sls_karakteristisk', variant=bool(uden))
+            fak = {t['nr']: _psi(t)[2] for t in valg}
+            med = [nr for nr, f in fak.items() if f > 1e-10]
+            for uden in (_udeladelser(med) if gunstig_variabel else [set()]):
+                faktorer = {nr: (0.0 if nr in uden else f) for nr, f in fak.items()}
+                dele = [_led(f, pr_nr[nr]['navn']) for nr, f in faktorer.items() if f > 0]
+                _saml('SLS kvasi: ' + _led(1.0, 'G') + (' + ' + ' + '.join(dele) if dele else ''),
+                      1.0, faktorer, situation='sls_kvasi', variant=bool(uden))
 
     return combos
 
@@ -679,7 +745,7 @@ def egne_kombinationer(load_cases, loads, egne):
             laster += [_scale_load(l, f) for l in pr_tilfaelde.get(nr, [])]
             if t['kategori'] != 'permanent':
                 aktive.append(t['navn'])
-                varigheder.append(_TYPE_DURATION.get(t['kategori'], 'medium'))
+                varigheder.append(_varighed(t))
         if not tabel:
             raise ValueError(f'Kombinationen "{navn}" har ingen faktorer.')
         governing = (max(varigheder, key=lambda d: _DURATION_RANK.get(d, 0))
@@ -797,8 +863,10 @@ def sls_saet(load_cases, loads):
     regnet med sidelast fra begge sider, og det er ikke en konstruktion, der
     findes.
 
-    psi_2 er den ledendes -- den, der bestemmer krybningens variable del i
-    §2.2.3(5).
+    psi_2 er den ledendes. kryb er den kvasipermanente variable last,
+    summen af psi_2,i·Q_i med hver lasts egen psi_2: efter §2.2.3(5) er
+    w_fin,Qi = w_Qi·(psi_0,i + psi_2,i·k_def), saa k_def skal ganges paa den og
+    ikke paa psi_2,ledende gange hele den variable last.
 
     Kalderen koerer dem og tager den vaerste. Det er billigt: en lineaer
     loesning er millisekunder, og alternativet er at gaette hvilken der giver
@@ -834,10 +902,18 @@ def sls_saet(load_cases, loads):
     saet = []
     set_navne = set()
     for valg in udvalg:
-        for ledende in valg:
+        for ledende, uden in [(l, u) for l in valg for u in _udeladelser(
+                [t['nr'] for t in valg if t is not l])]:
             ud = []
             dele = []
+            kryb = []
             for t in valg:
+                if t['nr'] in uden:
+                    continue
+                p2 = _psi(t)[2]
+                if p2 > 1e-10:
+                    kryb += [_scale_load(l, p2)
+                             for l in pr_tilfaelde.get(t['nr'], [])]
                 if t['nr'] == ledende['nr']:
                     f = 1.0
                 else:
@@ -852,6 +928,6 @@ def sls_saet(load_cases, loads):
             if navn in set_navne:
                 continue
             set_navne.add(navn)
-            saet.append({'navn': navn, 'laster': ud,
+            saet.append({'navn': navn, 'laster': ud, 'kryb': kryb,
                          'psi_2': _psi(ledende)[2]})
     return G, saet

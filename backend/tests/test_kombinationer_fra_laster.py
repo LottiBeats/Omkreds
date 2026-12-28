@@ -255,8 +255,10 @@ def test_endepunktet_kombinerer_paasatte_laster(client):
     assert r.status_code == 200, r.text
     summary = r.json()['_summary']
     navne = summary.get('combinations', [])
-    # 6.10a + fire 6.10b + de fire gunstige tvillinger.
-    assert len(navne) == 9, navne
+    # 6.10a + fire 6.10b + de fire gunstige tvillinger, og sneen uden den
+    # medvirkende vind (γ_Q = 0, når den er gunstig) med G = 1,0 og 0,9:
+    # 1 + 4 + 4 + 2 = 11. Under ledende vind er sneens ψ₀ allerede 0.
+    assert len(navne) == 11, navne
     assert summary.get('envelope'), 'ingen indhyldning'
 
     for navn in navne:

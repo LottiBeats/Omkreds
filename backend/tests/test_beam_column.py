@@ -7,7 +7,7 @@ uafhængigt her:
 HEB200, S355, N_Ed = 200 kN, M_y,Ed = 50 kNm, L = 4 m, C_m = 1,0,
 ikke fastholdt mod kipning (tabel B.2), γ_M0 = 1,10, γ_M1 = 1,20 (DK NA).
 
-    A      = 61,3/7850 = 78,09 cm²          (af vægten)
+    A      = 2·200·15 + 170·9 + 0,8584·18² = 78,08 cm²  (af målene med udrunding)
     I_z    = 2·15·200³/12 + 170·9³/12 = 2001 cm⁴  (uden udrundinger)
     W_pl,y = 642,5 cm³                       (katalog — stod før fejlagtigt som 515)
     λ̄_y    = 4000/85,4/76,41 = 0,613 → kurve b: χ_y = 0,831
@@ -54,7 +54,7 @@ def tal(blocks, navn):
 
 
 def haand(chi_LT):
-    A = 61.3 / 7850 * 1e4 * 100            # mm²
+    A = 2 * 200 * 15 + 170 * 9 + (4 - math.pi) * 18 ** 2   # mm²
     Iy = 5696e4
     Iz = 2 * 15 * 200 ** 3 / 12 + 170 * 9 ** 3 / 12
     lam1 = math.pi * math.sqrt(210000 / 355)

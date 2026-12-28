@@ -63,6 +63,7 @@ def timber_beam(
     G_0_05=None,
     service_class=1,
     load_duration="medium",
+    load_duration_V=None,   # forskydningens varighed, når den har sin egen kombination
     gamma_M=None,           # None: DK NA efter materialet (1,35 / 1,30)
     K_FI=1.0,
     design_situation="persistent",   # "persistent" | "accidental"
@@ -427,12 +428,20 @@ def timber_beam(
     blocks.append(S("Forskydning — EN 1995-1-1 pkt. 6.1.7"))
 
     A_v   = _kap['A_v']
-    f_vd  = _kap['f_vd']
+    # Forskydning og moment kan komme fra hver sin kombination og dermed have
+    # hver sin lastvarighed (EN 1995-1-1 §2.2.3).
+    kmod_V = kmod
+    if load_duration_V and beam_results is not None and design_situation != "accidental":
+        kmod_V = KMOD.get((service_class, load_duration_V), kmod)
+    f_vd  = kapaciteter_af(b, h, f_mk, f_vk, kmod_V, gamma_M)['f_vd']
     tau_d = (1.5 * V_Ed) / A_v
 
     blocks.extend([
         CALC_ROW("k_cr",  "revnefaktor, §6.1.7(2)", f"{_kap['k_cr']:.2f}"),
         CALC_ROW("b_ef",  "= k_cr·b",               _u(_kap['k_cr'] * b, mm, "mm", 1)),
+        *([CALC_ROW("k_mod", "for forskydningens kombination ("
+                    f"{VARIGHED_DK.get(load_duration_V, load_duration_V)} varighed)",
+                    f"{kmod_V:.2f}")] if kmod_V != kmod else []),
         CALC_ROW("f_v,d", "= k_mod·f_v,k / γ_M",    _u(f_vd, MPa, "MPa")),
         CALC_ROW("τ_d",   "= 1,5·V_Ed / (b_ef·h)",  _u(tau_d, MPa, "MPa")),
     ])
@@ -472,7 +481,7 @@ def timber_beam(
             k_c_90 = 1.75 if support_material == "glulam" else 1.5
             _kc_txt = f"punktvis understøttet {_mat_dk}, l ≤ 400 mm"
 
-        f_c_90_d     = kmod * f_c_90_k / gamma_M
+        f_c_90_d     = kmod_V * f_c_90_k / gamma_M
         A_ef         = b * l_ef
         sigma_c_90_d = bearing_force / A_ef
 

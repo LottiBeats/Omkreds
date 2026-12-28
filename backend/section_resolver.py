@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from section_catalog import get_steel_profile
+from section_catalog import get_steel_profile, steel_area_cm2
 from timber_grades import TIMBER_GRADE_DATA, normalize_timber_grade
 
 
@@ -46,6 +46,8 @@ STEEL_E_GPA = 210.0          # EN 1993-1-1 § 3.2.6
 # same margin. Axial area barely moves a bending-dominated frame, but the CSV
 # is worth checking against the tables.
 STEEL_DENSITY_KG_M3 = 7850.0
+STEEL_G_GPA = 81.0            # EN 1993-1-1 §3.2.6
+GLULAM_G_MEAN_GPA = 0.65      # EN 14080:2013 tabel 4 og 5, alle klasser
 
 # EN 338 (solid timber) and EN 14080 (glulam) define the 5-percentile modulus
 # as a fixed fraction of the mean. The grade table stores E_0,05; the FEM wants
@@ -75,18 +77,16 @@ def _rect_properties(b_mm: float, h_mm: float, E_GPa: float) -> dict:
 
 def resolve_steel(section: str, grade: str | None = None) -> dict:
     p = get_steel_profile(section)
-    # Area from the tabulated mass is the real area including root fillets;
-    # the idealised three-rectangle estimate is only a fallback.
-    weight = p.get('weight_kg_per_m') or 0.0
-    if weight > 0:
-        A_cm2 = weight / STEEL_DENSITY_KG_M3 * 1e4
-    else:
-        hw = max(p['h_mm'] - 2 * p['tf_mm'], 0.0)
-        A_cm2 = (2 * p['b_mm'] * p['tf_mm'] + hw * p['tw_mm']) / 100.0
+    A_cm2, _ = steel_area_cm2(p)
+    # Kroppens areal bærer forskydningen i en I-profil. Vinkelstål får ingen:
+    # de bruges som gitterstænger.
+    Av_cm2 = (p['tw_mm'] * (p['h_mm'] - p['tf_mm']) / 100.0) if p.get('r_mm') else None
     return {
         'E_GPa':   STEEL_E_GPA,
         'A_cm2':   A_cm2,
         'Iz_cm4':  p['Iy_cm4'],
+        'G_GPa':   STEEL_G_GPA,
+        'Av_cm2':  Av_cm2,
         'materiale': 'stål',
         'beskrivelse': f"{p['designation']} · {grade or 'S355'}",
         'kilde': 'steel_profiles.csv (Euronorm)',
@@ -112,6 +112,10 @@ def resolve_timber(section: str, grade: str) -> dict:
         E_mean_GPa = _pa(data['E_0_05']) / ratio / 1e9
 
     props = _rect_properties(b_mm, h_mm, E_mean_GPa)
+    # Konstruktionstræ: G_mean = E_mean/16 (EN 384). Rektangel: A_v = 5/6·A.
+    props['G_GPa'] = (GLULAM_G_MEAN_GPA if data.get('material_type') == 'glulam'
+                      else E_mean_GPa / 16.0)
+    props['Av_cm2'] = 5.0 / 6.0 * props['A_cm2']
     props.update({
         'materiale': 'træ',
         'beskrivelse': f"{b_mm:.0f}x{h_mm:.0f} mm · {data.get('description', key)}",
@@ -163,6 +167,9 @@ def apply_sections(elements: list[dict]) -> list[dict]:
             e['E_GPa']  = round(props['E_GPa'], 4)
             e['A_cm2']  = round(props['A_cm2'], 4)
             e['Iz_cm4'] = round(props['Iz_cm4'], 4)
+            # Til forskydningsdeformationen. Mangler de, regnes der ren bøjning.
+            if props.get('Av_cm2'):
+                e['G_GPa'], e['Av_cm2'] = round(props['G_GPa'], 5), round(props['Av_cm2'], 4)
             e['_section_resolved'] = {
                 'beskrivelse': props['beskrivelse'],
                 'materiale':   props['materiale'],

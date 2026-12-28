@@ -188,7 +188,10 @@ def _sample(kind, el, pl, wy, wx, L, n=SAMPLES_PER_ELEM, segs=None):
                     # Lige på hver side af knækket, så springet i V ses.
                     knaek.add(max(0.0, x - 1e-7))
                     knaek.add(min(L, x + 1e-7))
-        xs = sorted(set(xs) | knaek)
+        # Og toppunkterne: uden dem laa kurvens stoerste vaerdi lidt under
+        # tabellens, naar toppunktet faldt mellem to stikproever.
+        import stanglaster as _sl
+        xs = sorted(set(xs) | knaek | set(_sl.toppunkter(pl, L, *segs)))
     return [(x, _ordinate(kind, pl, x, wy, wx, segs, L)) for x in xs]
 
 

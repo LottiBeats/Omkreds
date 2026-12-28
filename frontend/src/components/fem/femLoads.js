@@ -52,15 +52,30 @@ export function memberChain(memberElems, nodesById) {
 export const isPartial = (ld) => ld.x1 != null || ld.x2 != null || ld.value_end_kNm != null
 
 /**
- * One member load → element loads. Loads without x1/x2/value_end keep the
- * old behaviour exactly (a copy per element). Returns [] parts for elements
- * the load does not reach.
+ * A load given in local axes, seen from an element drawn the other way.
+ *
+ * 'perpendicular' (and the old wy/wx) act along the element's own axes, which
+ * turn round with the element: a reversed element needs the opposite sign to
+ * push on the same face of the member. Global directions are left alone.
+ */
+export function vendLokalLast(ld) {
+  const neg = (k) => (ld[k] != null && ld[k] !== '' ? { [k]: -Number(ld[k]) } : {})
+  if (ld.direction === 'perpendicular') return { ...ld, ...neg('value_kNm'), ...neg('value_end_kNm'), ...neg('value_kN') }
+  if (ld.direction == null) return { ...ld, ...neg('wy_kNm'), ...neg('wx_kNm') }
+  return ld
+}
+
+/**
+ * One member load → element loads. A load over the whole member at one
+ * intensity becomes one full-length load per element. Returns [] parts for
+ * elements the load does not reach.
  */
 export function splitMemberLoad(ld, memberElems, nodesById) {
-  const plain = (e) => ({ ...ld, target: 'elem', elem_id: e.id, member_id: undefined, elem_ids: undefined })
-  if (!isPartial(ld)) return memberElems.map(plain)
+  const plain = (e, rev = false) => ({ ...(rev ? vendLokalLast(ld) : ld),
+    target: 'elem', elem_id: e.id, member_id: undefined, elem_ids: undefined })
   const chain = memberChain(memberElems, nodesById)
-  if (!chain) return memberElems.map(plain)
+  if (!chain) return memberElems.map(e => plain(e))
+  if (!isPartial(ld)) return chain.map(c => plain(c.el, c.rev))
   const Lm = chain[chain.length - 1].s1
   const x1 = Math.max(0, Number(ld.x1 ?? 0))
   const x2 = Math.min(Lm, ld.x2 != null && ld.x2 !== '' ? Number(ld.x2) : Lm)
@@ -76,14 +91,11 @@ export function splitMemberLoad(ld, memberElems, nodesById) {
     let la = a - c.s0, lb = b - c.s0, va = wAt(a), vb = wAt(b)
     if (c.rev) {
       [la, lb] = [c.L - lb, c.L - la]; [va, vb] = [vb, va]
-      // 'perpendicular' acts along the element's own local −y, which turns
-      // round with the element: a reversed element needs the opposite sign
-      // to push on the same face of the member.
       if (ld.direction === 'perpendicular') { va = -va; vb = -vb }
     }
     const full = la <= EPS && lb >= c.L - EPS
     out.push({
-      ...ld, target: 'elem', elem_id: c.el.id, member_id: undefined, elem_ids: undefined,
+      ...(c.rev ? vendLokalLast(ld) : ld), target: 'elem', elem_id: c.el.id, member_id: undefined, elem_ids: undefined,
       value_kNm: round(va),
       x1: full ? undefined : round(la), x2: full ? undefined : round(lb),
       value_end_kNm: Math.abs(vb - va) > 1e-12 ? round(vb) : undefined,
@@ -117,9 +129,12 @@ export function pointToElement(ld, memberElems, nodesById) {
     if (ld.direction === 'perpendicular') v = -v
   }
   xe = Math.min(Math.max(xe, eps / 2), c.L - eps / 2)
+  // Intensiteten regnes af det afrundede stykke. Af ε selv manglede der op
+  // til 1 % af P, når x1 og x2 blev rundet hver sin vej.
+  const x1 = Math.max(0, round(xe - eps / 2)), x2 = round(xe + eps / 2)
   return [{
     type: 'udl', target: 'elem', elem_id: c.el.id, direction: ld.direction ?? 'vertical',
-    value_kNm: v / eps, x1: round(xe - eps / 2), x2: round(xe + eps / 2),
+    value_kNm: v / (Math.min(x2, c.L) - x1), x1, x2,
     lc: ld.lc, virkning: ld.virkning, variant: ld.variant,
     punkt_kN: v, punkt_x: round(xe),
   }]

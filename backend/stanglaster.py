@@ -228,9 +228,12 @@ def _w_i_punkt(segs, L, x):
     return ud
 
 
-def ekstremer(pl, L, segs_y, segs_x):
+def toppunkter(pl, L, segs_y, segs_x):
     """
-    Stoerste N, V og M langs stangen, med fortegn og sted -- EKSAKT.
+    De steder x, hvor N, V eller M kan have sit maksimum: sorteret, i [0, L].
+
+    Bruges baade af ekstremer() nedenfor og af kurverne i figurerne, saa
+    tabellen og tegningen har det samme maksimum.
 
     Foerste udgave proevede paa et jaevnt gitter. Det var forkert nok til at
     blive fanget: paa en tilfaeldig ramme gav den M = -4,69602 hvor PyNite gav
@@ -241,7 +244,8 @@ def ekstremer(pl, L, segs_y, segs_x):
 
         M: hvor V = 0            (dM/dx = V)  -- roedder i et andengradspolynomium
         V: hvor w = 0            (dV/dx = w)  -- hvor en trapezlast skifter fortegn
-        begge: afsnitsenderne og stangens to ender
+        N: hvor lasten langs stangen er 0
+        alle: afsnitsenderne og stangens to ender
 
     Det er samme fremgangsmaade som den gamle section_force_extremes, der loeste
     V_i + wy·x = 0 for den ene last, den kunne haandtere -- bare for et afsnit
@@ -295,6 +299,22 @@ def ekstremer(pl, L, segs_y, segs_x):
         if abs(W1 - W0) > 1e-14 and W0 * W1 < 0:
             steder.add(x0 + bredde * (-W0) / (W1 - W0))
 
+        # N's toppunkt: det samme for lasten langs stangen.
+        wa = _w_i_punkt(segs_x, L, xa)
+        wb = _w_i_punkt(segs_x, L, xb)
+        if abs(wb - wa) > 1e-14 and wa * wb < 0:
+            steder.add(xa + (xb - xa) * (-wa) / (wb - wa))
+
+    return sorted({min(max(x, 0.0), float(L)) for x in steder
+                   if -1e-9 <= x <= L + 1e-9})
+
+
+def ekstremer(pl, L, segs_y, segs_x):
+    """
+    Stoerste N, V og M langs stangen, med fortegn og sted -- EKSAKT.
+
+    Kandidaterne kommer fra toppunkter().
+    """
     def _stoerre(ny, hidtil):
         """
         Med et slip, saa et uafgjort ikke afgoeres af afrunding.
@@ -313,8 +333,7 @@ def ekstremer(pl, L, segs_y, segs_x):
 
     bedst = {'N_kN': 0.0, 'V_kN': 0.0, 'M_kNm': 0.0,
              'x_N_m': 0.0, 'x_V_m': 0.0, 'x_M_m': 0.0}
-    for x in sorted(v for v in steder if -1e-9 <= v <= L + 1e-9):
-        x = min(max(x, 0.0), L)
+    for x in toppunkter(pl, L, segs_y, segs_x):
         N, V, M = snitkraefter(pl, x, segs_y, segs_x, L)
         if _stoerre(N, bedst['N_kN']):
             bedst['N_kN'], bedst['x_N_m'] = N, x
@@ -371,7 +390,36 @@ def som_par(segs_y, segs_x):
     return wy, wx
 
 
-def boejningslinje(pl, L, segs_y, segs_x, EI, n=100):
+def forskydningsstivhed(el):
+    """
+    G·A_v [kN] for et element med kendt tværsnit, ellers None (ren bøjning).
+
+    G_GPa og Av_cm2 sættes af section_resolver.apply_sections. Et element med
+    rå E, A og I har intet forskydningsareal at regne med.
+    """
+    G, Av = el.get('G_GPa'), el.get('Av_cm2')
+    return float(G) * 1e6 * float(Av) * 1e-4 if G and Av else None
+
+
+def laengdeslinje(pl, L, segs_y, segs_x, EA, n=100):
+    """
+    Flytningen LANGS stangen i forhold til korden: [(x, u)], nul i begge ender.
+
+    EA*u' = N(x). Er N konstant, er u korden selv; virker der last langs
+    stangen, buler u ud mellem enderne (p*L^2/8EA ved jaevn last). Samme
+    punkter som boejningslinje().
+    """
+    xs = [L * i / n for i in range(n + 1)]
+    if EA <= 0 or not segs_x:
+        return [(x, 0.0) for x in xs]
+    N = [snitkraefter(pl, x, segs_y, segs_x, L)[0] for x in xs]
+    u = [0.0]
+    for i in range(n):
+        u.append(u[-1] + 0.5 * (N[i] + N[i + 1]) * (L / n) / EA)
+    return [(x, ui - u[-1] * x / L) for x, ui in zip(xs, u)]
+
+
+def boejningslinje(pl, L, segs_y, segs_x, EI, n=100, GAv=None):
     """
     Nedboejningen langs stangen i forhold til korden mellem de to ender.
 
@@ -391,6 +439,9 @@ def boejningslinje(pl, L, segs_y, segs_x, EI, n=100):
     EI*w'' = M(x). M er kendt eksakt langs stangen, ogsaa med dellaster, saa
     kurven integreres to gange og faestes i w(0) = w(L) = 0. Det gaelder for
     enhver lastfigur -- ogsaa dem, en lukket form ikke daekker.
+
+    Forskydningen giver w_s' = -V/GA_v, og da V = M', er dens bidrag
+    -M(x)/GA_v paa naer en ret linje, som traekkes fra til sidst.
     """
     if EI <= 0 or L <= 0:
         return [(0.0, 0.0), (float(L), 0.0)]
@@ -409,6 +460,9 @@ def boejningslinje(pl, L, segs_y, segs_x, EI, n=100):
     for i in range(n):
         h = xs[i + 1] - xs[i]
         w.append(w[-1] + 0.5 * (theta[i] + theta[i + 1]) * h)
+
+    if GAv:
+        w = [wi - (Mi - M[0]) / GAv for wi, Mi in zip(w, M)]
 
     # Faestes i begge ender: traek den rette linje fra, der goer w(L) = 0.
     haeld = w[-1] / L
