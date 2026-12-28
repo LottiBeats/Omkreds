@@ -112,3 +112,44 @@ test('en last på leddet (member) røres ikke af delingen', () => {
   assert.deepEqual(d.loads, [l])
   ens(resultant(d), resultant(m))
 })
+
+// ── 2. Et element i leddet er tegnet modsat ─────────────────────────────────
+
+/** Et led (0,0)→(4,3) i tre elementer; `vendte` er tegnet fra slut mod start. */
+function led(loads, vendte = []) {
+  const n = [[0, 0], [1.2, 0.9], [2.8, 2.1], [4, 3]].map(([x, y], i) => ({ id: i + 1, x, y }))
+  const elements = [1, 2, 3].map(i => (vendte.includes(i)
+    ? { id: i, ni: i + 1, nj: i, type: 'beam', release: 'none', member_id: 1 }
+    : { id: i, ni: i, nj: i + 1, type: 'beam', release: 'none', member_id: 1 }))
+  return { nodes: n, elements, supports: [], loads, load_cases: [], equal_dofs: [] }
+}
+
+test('fuld vinkelret last på et led trykker samme vej på alle elementer', () => {
+  const l = [{ type: 'udl', target: 'member', member_id: 1, direction: 'perpendicular', value_kNm: 2 }]
+  // L = 5, F = 10 kN vinkelret på (4,3)/5: [10·0,6; −10·0,8] = [6; −8]; arm 2,5 m.
+  ens(resultant(led(l)), [6, -8, -25])
+  ens(resultant(led(l, [2])), [6, -8, -25], 1e-6, 'element 2 vendt')
+  ens(resultant(led(l, [2, 3])), [6, -8, -25], 1e-6, 'element 2 og 3 vendt')
+})
+
+test('alle lasttyper på et led er uændrede, når elementer i det er vendt', () => {
+  for (const direction of ['vertical', 'projected', 'horizontal', 'perpendicular']) {
+    for (const last of [
+      { type: 'udl', value_kNm: 2 },
+      { type: 'udl', value_kNm: 2, x1: 0.5, x2: 3.2 },
+      { type: 'udl', value_kNm: 1, value_end_kNm: 5 },
+      { type: 'point', value_kN: 7, a: 2 },
+    ]) {
+      const l = [{ target: 'member', member_id: 1, direction, ...last }]
+      const f = resultant(led(l))
+      for (const v of [[2], [3], [2, 3]]) ens(resultant(led(l, v)), f, 1e-4, `${direction} ${JSON.stringify(last)} vendt ${v}`)
+    }
+  }
+})
+
+test('den gamle last i lokale akser (wy, wx) følger også leddet', () => {
+  for (const x of [{}, { x1: 0.5, x2: 3.2 }]) {
+    const l = [{ type: 'udl', target: 'member', member_id: 1, wy_kNm: 2, wx_kNm: 1, ...x }]
+    ens(resultant(led(l, [2])), resultant(led(l)), 1e-6, JSON.stringify(x))
+  }
+})

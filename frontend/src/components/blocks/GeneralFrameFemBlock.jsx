@@ -12,7 +12,7 @@
  *   - Summary: max displacements, max moment, reactions
  */
 import React, { useEffect, useRef, useState } from 'react'
-import { expandLoads, loadSpan } from '../fem/femLoads.js'
+import { expandLoads, loadSpan, splitMemberLoad } from '../fem/femLoads.js'
 import { calcGeneralFrameFem, previewGeneralFrameFem,
          redrawGeneralFrameFemDiagrams,
          overlayGeneralFrameFemDiagrams,
@@ -696,16 +696,17 @@ function ElemRow({ elem, onChange, onRemove, nodeIds = [] }) {
 
 // ── Member load expansion ─────────────────────────────────────────────────────
 // Loads that target a member_id are expanded to one load per sub-element.
-function expandMemberLoads(loads, elements) {
+function expandMemberLoads(loads, elements, nodes) {
+  const nodesById = Object.fromEntries((nodes ?? []).map(n => [n.id, n]))
   const result = []
   for (const ld of loads) {
     if (ld.load_type === 'udl' && ld.member_id != null) {
       // member_id → expand to all elements belonging to that member
       const memberElems = elements.filter(e => e.member_id === ld.member_id)
       if (memberElems.length === 0) { result.push(ld); continue }
-      for (const el of memberElems) {
-        result.push({ ...ld, elem_id: el.id, member_id: undefined })
-      }
+      // Samme vej som modellens egne laster, så et element tegnet modsat får
+      // den vinkelrette last ind på den samme side af leddet.
+      result.push(...splitMemberLoad(ld, memberElems, nodesById))
     } else if (ld.load_type === 'udl' && ld.elem_ids != null) {
       // elem_ids array → one load per element
       for (const eid of ld.elem_ids) {
@@ -2100,7 +2101,7 @@ export default function GeneralFrameFemBlock({ block, onChange, blocks = [], onA
         // Combination mode — expand any member_id loads to constituent elem_ids, then pass to backend
         combinations = loadCaseCombos.map(combo => ({
           ...combo,
-          loads: expandMemberLoads(combo.loads, elements),
+          loads: expandMemberLoads(combo.loads, elements, nodes),
         }))
       } else {
         // Simple mode — resolve combo_udl, expand member UDL to per-element loads
