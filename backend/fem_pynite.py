@@ -155,7 +155,7 @@ def _kollaps_charnierer(nodes, elements, equal_dofs):
 # Fortegn
 # ---------------------------------------------------------------------------
 
-def _lokale_endekraefter(mem, L, wy, wx, segs=None):
+def _lokale_endekraefter(mem, L, wy, wx, segs=None, fortegn=1.0):
     """
     De seks lokale endekraefter [N_i, V_i, M_i, N_j, V_j, M_j] i OpenSees'
     forstand, udledt af PyNites snitkraefter.
@@ -188,10 +188,14 @@ def _lokale_endekraefter(mem, L, wy, wx, segs=None):
                     +120 kN traek. Ingen af de eksisterende tests fangede det,
                     fordi de alle sammenligner med abs(); se
                     test_axial_sign_says_compression_not_tension.
+
+    fortegn er -1, naar PyNites lokale y-akse er modsat vores (-s, c). PyNite
+    lader den altid pege opad, saa en stang tegnet mod venstre faar V og M med
+    omvendt fortegn.
     """
     N0 = mem.axial(0.0, _COMBO)
-    V0 = mem.shear('Fy', 0.0, _COMBO)
-    M0 = mem.moment('Mz', 0.0, _COMBO)
+    V0 = fortegn * mem.shear('Fy', 0.0, _COMBO)
+    M0 = fortegn * mem.moment('Mz', 0.0, _COMBO)
 
     N_i = N0
     V_i = V0
@@ -344,6 +348,7 @@ def _solve_raw(nodes, elements, supports, loads, equal_dofs=None):
             gx_a = wx_ops * c - wy_ops * s
             gy_a = wx_ops * s + wy_ops * c
             gx_b, gy_b = gx_a * faktor, gy_a * faktor
+            wy_b, wx_b = wy_ops * faktor, wx_ops * faktor
             if abs(v_start) <= 1e-12 and abs(v_slut) > 1e-12:
                 # Trekantlast fra nul: forholdet duer ikke, saa den anden ende
                 # projiceres for sig.
@@ -373,9 +378,7 @@ def _solve_raw(nodes, elements, supports, loads, equal_dofs=None):
             ele_udl[eid] = (prev_y + wy_ops, prev_x + wx_ops)
             # Samme afsnit som fem_direkte danner, saa en figur tegnet af et
             # PyNite-resultat viser den samme lastfigur.
-            _wy_b = wy_ops * faktor
-            _wx_b = wx_ops * faktor
-            sy, sx = sl.afsnit_af_last(wy_ops, _wy_b, wx_ops, _wx_b, x1, x2, L)
+            sy, sx = sl.afsnit_af_last(wy_ops, wy_b, wx_ops, wx_b, x1, x2, L)
             gy, gx = ele_segs.get(eid, ([], []))
             ele_segs[eid] = (gy + sy, gx + sx)
 
@@ -412,7 +415,11 @@ def _solve_raw(nodes, elements, supports, loads, equal_dofs=None):
         wy, wx = ele_udl.get(eid, (0.0, 0.0))
 
         mem = m.members[_navn_element(eid)]
-        pl = _lokale_endekraefter(mem, L, wy, wx, ele_segs.get(eid))
+        y = mem.T()[1, :2]
+        c = (float(nj['x']) - float(ni['x'])) / L
+        s = (float(nj['y']) - float(ni['y'])) / L
+        pl = _lokale_endekraefter(mem, L, wy, wx, ele_segs.get(eid),
+                                  -1.0 if y[1] * c - y[0] * s < 0 else 1.0)
 
         if el.get('type', 'beam') == 'truss':
             N = pl[0]
