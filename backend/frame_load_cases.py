@@ -797,8 +797,10 @@ def sls_saet(load_cases, loads):
     regnet med sidelast fra begge sider, og det er ikke en konstruktion, der
     findes.
 
-    psi_2 er den ledendes -- den, der bestemmer krybningens variable del i
-    §2.2.3(5).
+    psi_2 er den ledendes. kryb er den kvasipermanente variable last,
+    summen af psi_2,i·Q_i med hver lasts egen psi_2: efter §2.2.3(5) er
+    w_fin,Qi = w_Qi·(psi_0,i + psi_2,i·k_def), saa k_def skal ganges paa den og
+    ikke paa psi_2,ledende gange hele den variable last.
 
     Kalderen koerer dem og tager den vaerste. Det er billigt: en lineaer
     loesning er millisekunder, og alternativet er at gaette hvilken der giver
@@ -837,7 +839,12 @@ def sls_saet(load_cases, loads):
         for ledende in valg:
             ud = []
             dele = []
+            kryb = []
             for t in valg:
+                p2 = _psi(t)[2]
+                if p2 > 1e-10:
+                    kryb += [_scale_load(l, p2)
+                             for l in pr_tilfaelde.get(t['nr'], [])]
                 if t['nr'] == ledende['nr']:
                     f = 1.0
                 else:
@@ -852,6 +859,6 @@ def sls_saet(load_cases, loads):
             if navn in set_navne:
                 continue
             set_navne.add(navn)
-            saet.append({'navn': navn, 'laster': ud,
+            saet.append({'navn': navn, 'laster': ud, 'kryb': kryb,
                          'psi_2': _psi(ledende)[2]})
     return G, saet

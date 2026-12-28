@@ -383,7 +383,18 @@ def som_par(segs_y, segs_x):
     return wy, wx
 
 
-def boejningslinje(pl, L, segs_y, segs_x, EI, n=100):
+def forskydningsstivhed(el):
+    """
+    G·A_v [kN] for et element med kendt tværsnit, ellers None (ren bøjning).
+
+    G_GPa og Av_cm2 sættes af section_resolver.apply_sections. Et element med
+    rå E, A og I har intet forskydningsareal at regne med.
+    """
+    G, Av = el.get('G_GPa'), el.get('Av_cm2')
+    return float(G) * 1e6 * float(Av) * 1e-4 if G and Av else None
+
+
+def boejningslinje(pl, L, segs_y, segs_x, EI, n=100, GAv=None):
     """
     Nedboejningen langs stangen i forhold til korden mellem de to ender.
 
@@ -403,6 +414,9 @@ def boejningslinje(pl, L, segs_y, segs_x, EI, n=100):
     EI*w'' = M(x). M er kendt eksakt langs stangen, ogsaa med dellaster, saa
     kurven integreres to gange og faestes i w(0) = w(L) = 0. Det gaelder for
     enhver lastfigur -- ogsaa dem, en lukket form ikke daekker.
+
+    Forskydningen giver w_s' = -V/GA_v, og da V = M', er dens bidrag
+    -M(x)/GA_v paa naer en ret linje, som traekkes fra til sidst.
     """
     if EI <= 0 or L <= 0:
         return [(0.0, 0.0), (float(L), 0.0)]
@@ -421,6 +435,9 @@ def boejningslinje(pl, L, segs_y, segs_x, EI, n=100):
     for i in range(n):
         h = xs[i + 1] - xs[i]
         w.append(w[-1] + 0.5 * (theta[i] + theta[i + 1]) * h)
+
+    if GAv:
+        w = [wi - (Mi - M[0]) / GAv for wi, Mi in zip(w, M)]
 
     # Faestes i begge ender: traek den rette linje fra, der goer w(L) = 0.
     haeld = w[-1] / L

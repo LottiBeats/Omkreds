@@ -820,6 +820,9 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
                      f"Element {summary['max_axial_ele']}", komb])
     out.append(TBL(["Resultat", "Værdi", "Placering", "Kombination"], rows))
 
+    # ── Nedbøjning ───────────────────────────────────────────────────────────
+    out += summary.get("sls_blokke") or []
+
     # ── Applied loads ─────────────────────────────────────────────────────────
     loads_table = summary.get("loads_table", [])
     if loads_table:
@@ -856,7 +859,9 @@ def _general_frame_fem_block(block: dict, tmp_files: list) -> list:
             "N: normalkraft (+ træk)  V: forskydning  M: moment.  "
             "M_max er det største moment et vilkårligt sted langs elementet, "
             "og x angiver hvor. På et element med linjelast ligger maksimum "
-            "mellem knuderne — det er den værdi, eftervisningen regner med."
+            "mellem knuderne — det er den værdi, eftervisningen regner med. "
+            "Deformationerne er regnet med forskydningsdeformation for "
+            "stænger med valgt tværsnit."
         ))
         out.append(TBL(
             ["Elem", "Type", "L (m)", "A (cm²)", "Iz (cm⁴)",

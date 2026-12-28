@@ -217,29 +217,34 @@ def vaerste_nedboejning(sp: Spaend, rG, poster, k_def_af=lambda el: 0.0):
     Den dimensionsgivende nedbøjning, regnet punkt for punkt.
 
         w_inst = w_G + w_Q
-        w_fin  = w_G·(1 + k_def) + w_Q·(1 + ψ₂·k_def)
+        w_fin  = w_G·(1 + k_def) + w_Q + k_def·Σψ₂,ᵢ·w_Qi
 
     rG       resultatet af de permanente laster (eller hele kombinationen)
-    poster   [{'navn', 'psi_2', 'res'}] — de variable. Løfter en variabel last,
+    poster   [{'navn', 'psi_2', 'res', 'res_kryb'}] — de variable. res_kryb er
+             Σψ₂,ᵢ·Q_i; mangler den, bruges ψ₂·res. Løfter en variabel last,
              er den permanente alene værst, så den regnes altid med.
     k_def_af krybefaktoren for et element
 
-    Returnerer {'inst': …, 'fin': …}, hver med w, wG, wQ [m, positiv i den
-    retning, w går], L [m], elem_id, x_m, navn, psi_2, k_def, udkraget.
+    Returnerer {'inst': …, 'fin': …}, hver med w, wG, wQ og wQP (Σψ₂,ᵢ·w_Qi)
+    [m, positiv i den retning, w går], L [m], elem_id, x_m, navn, psi_2, k_def, udkraget.
     None, hvis modellen intet spænd har.
     """
     vG = sp.tvaers(rG)
-    alle = [('G alene', 0.0, None)] + [
-        (p['navn'], float(p.get('psi_2') or 0.0), sp.tvaers(p['res'])) for p in poster]
+    alle = [('G alene', 0.0, None, None)]
+    for p in poster:
+        p2, v = float(p.get('psi_2') or 0.0), sp.tvaers(p['res'])
+        alle.append((p['navn'], p2, v, sp.tvaers(p['res_kryb']) if p.get('res_kryb')
+                     else [p2 * a for a in v]))
     bedst = {}
     for q, i0, i1, L, art, s, els, xs in sp.stykker(rG):
         sn = s[i0:i1]
         wG = _over_korden(vG[q][i0:i1], sn, art)
         k = np.array([k_def_af(e) for e in els[i0:i1]])
-        for navn, p2, vQ in alle:
-            wQ = _over_korden(vQ[q][i0:i1], sn, art) if vQ is not None else np.zeros_like(wG)
+        for navn, p2, vQ, vK in alle:
+            wQ, wK = [_over_korden(v[q][i0:i1], sn, art) if v is not None
+                      else np.zeros_like(wG) for v in (vQ, vK)]
             for hvad, w in (('inst', wG + wQ),
-                            ('fin', wG * (1 + k) + wQ * (1 + p2 * k))):
+                            ('fin', wG * (1 + k) + wQ + k * wK)):
                 j = int(np.argmax(np.abs(w)))
                 forhold = abs(float(w[j])) / L
                 hidtil = bedst.get(hvad)
@@ -250,6 +255,7 @@ def vaerste_nedboejning(sp: Spaend, rG, poster, k_def_af=lambda el: 0.0):
                 bedst[hvad] = {
                     'forhold': forhold, 'w': abs(float(w[j])),
                     'wG': f * float(wG[j]) + 0.0, 'wQ': f * float(wQ[j]) + 0.0,
+                    'wQP': f * float(wK[j]) + 0.0,
                     'L': L, 'elem_id': els[i0 + j]['id'], 'element': els[i0 + j],
                     'x_m': float(xs[i0 + j]), 'navn': navn, 'psi_2': p2,
                     'k_def': float(k[j]), 'udkraget': art != 'korde'}

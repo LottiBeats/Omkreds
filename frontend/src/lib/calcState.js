@@ -36,7 +36,8 @@ const CALC_REVISION = {
   // 8 — 2026-12-28: laster på delte og vendte elementer, punktlastens størrelse,
   // δ i globale komposanter fra anvendelseskombinationen og nedbøjningen regnet
   // punkt for punkt mod spændets længde. Stålarealer af målene i stedet for vægten,
-  // og katalogets vægte (egenlasten) rettet.
+  // og katalogets vægte (egenlasten) rettet. Forskydningsdeformation for stænger
+  // med tværsnit, og hver variabel last kryber med sin egen ψ₂.
   general_frame_fem: 8,
   // 2: den lukkede form regnede 1,35·g + 1,5·q med den varighed brugeren
   // valgte. 1,35 findes ikke i DK NA, og én fast kombination kan ikke være

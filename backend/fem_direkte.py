@@ -10,7 +10,8 @@ Til det er baade OpenSees (17 MB kompileret C++, kan ikke importeres paa Windows
 og PyNite (ren Python, men 3D og traekker scipy paa 115 MB ind) langt stoerre
 end opgaven.
 
-Elementstivhedsmatricen for en plan Euler-Bernoulli-bjaelke er en lukket form.
+Elementstivhedsmatricen for en plan bjaelke er en lukket form, ogsaa med
+forskydningsdeformation (Timoshenko).
 Den bliver ikke rettet, den har ingen kanttilfaelde, og modellerne her er ~20
 elementer -- numpy.linalg.solve paa 60 frihedsgrader er oejeblikkeligt.
 
@@ -67,13 +68,15 @@ _UDLOESNING = {
 }
 
 
-def _stivhed(E, A, I, L):
+def _stivhed(E, A, I, L, GAv=None):
     """
     Elementets stivhedsmatrix i egne akser, 6x6.
 
-    Traek/tryk og boejning er uafhaengige i en Euler-Bernoulli-bjaelke, saa de
-    to bidrag staar hver for sig. Raekkefoelgen er [u_i, v_i, rz_i, u_j, v_j,
-    rz_j].
+    Traek/tryk og boejning er uafhaengige i en ret bjaelke, saa de to bidrag
+    staar hver for sig. Raekkefoelgen er [u_i, v_i, rz_i, u_j, v_j, rz_j].
+
+    Med en forskydningsstivhed GAv indgaar phi = 12·EI/(GAv·L²). Uden den er
+    phi = 0, og matricen er Euler-Bernoulli-bjaelkens.
     """
     k = np.zeros((6, 6))
 
@@ -84,10 +87,11 @@ def _stivhed(E, A, I, L):
 
     # Boejning
     ei = E * I
-    k12 = 12.0 * ei / L**3
-    k6 = 6.0 * ei / L**2
-    k4 = 4.0 * ei / L
-    k2 = 2.0 * ei / L
+    phi = 12.0 * ei / (GAv * L**2) if GAv else 0.0
+    k12 = 12.0 * ei / L**3 / (1.0 + phi)
+    k6 = 6.0 * ei / L**2 / (1.0 + phi)
+    k4 = (4.0 + phi) * ei / L / (1.0 + phi)
+    k2 = (2.0 - phi) * ei / L / (1.0 + phi)
 
     k[1, 1] = k[4, 4] = k12
     k[1, 4] = k[4, 1] = -k12
@@ -118,6 +122,27 @@ def _fastindspaending(wx, wy, L):
         -wy * L / 2.0,
         +wy * L * L / 12.0,
     ])
+
+
+def _fast_med_forskydning(p, k, EI, L):
+    """
+    Fastindspaendingskraefterne rettet for forskydningsdeformationen.
+
+    Paa den simpelt understoettede bjaelke er enderne drejet det samme med og
+    uden forskydning. Indspaendingsmomenterne er dem, der drejer enderne
+    tilbage, saa m = k_rot · f_EB · m_EB, hvor k_rot er den nye matrices
+    drejningsdel og f_EB Euler-Bernoulli-bjaelkens fleksibilitet. En
+    symmetrisk last giver uaendrede momenter.
+    """
+    f_eb = L / (6.0 * EI) * np.array([[2.0, -1.0], [-1.0, 2.0]])
+    k_rot = k[np.ix_([2, 5], [2, 5])]
+    m = k_rot @ f_eb @ p[[2, 5]]
+    dV = (m.sum() - p[2] - p[5]) / L
+    ud = p.copy()
+    ud[[2, 5]] = m
+    ud[1] += dV
+    ud[4] -= dV
+    return ud
 
 
 def _kondenser(k, p_fast, frigivne):
@@ -307,8 +332,11 @@ def solve(nodes, elements, supports, loads, equal_dofs=None):
             frigivne = {2, 5}
 
         segs_y, segs_x = ele_segs.get(eid, ([], []))
-        k_lok = _stivhed(E, A, I, L)
+        GAv = None if el.get('type') == 'truss' else sl.forskydningsstivhed(el)
+        k_lok = _stivhed(E, A, I, L, GAv)
         p_fast = np.array(sl.fastindspaending(segs_y, segs_x, L))
+        if GAv:
+            p_fast = _fast_med_forskydning(p_fast, k_lok, E * I, L)
         k_lok, p_fast = _kondenser(k_lok, p_fast, frigivne)
 
         T = _transformation(c, s)

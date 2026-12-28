@@ -846,7 +846,15 @@ def solve(nodes, elements, supports, loads, equal_dofs=None):
     Samme parametre og samme returvaerdi uanset hvilken. De tre er sammenlignet
     tal for tal i tests/test_fem_solvers_agree.py, der hvor mere end én af dem
     kan importeres.
+
+    Forskydningsdeformationen (elementer med G_GPa og Av_cm2) er kun med i
+    'direkte'. De to andre faar elementerne uden, og de regner ren boejning.
     """
+    if _VALGT_LOESER != 'direkte':
+        for el in elements:
+            el.pop('G_GPa', None)
+            el.pop('Av_cm2', None)
+
     if _VALGT_LOESER == 'opensees':
         return solve_opensees(nodes, elements, supports, loads, equal_dofs)
 
@@ -2009,7 +2017,8 @@ def flytninger_langs_stang(el, pl, segs, dict_nodes, node_disps):
         E = float(el.get('E_GPa', 210.0)) * 1e6        # GPa  -> kN/m2
         I = float(el.get('Iz_cm4', 5000.0)) * 1e-8     # cm4  -> m4
         segs_y, segs_x = segs or ([], [])
-        kurve = sl.boejningslinje(pl, L, segs_y, segs_x, E * I)
+        kurve = sl.boejningslinje(pl, L, segs_y, segs_x, E * I,
+                                  GAv=sl.forskydningsstivhed(el))
 
     ud = []
     for x, wb in kurve:
@@ -2155,7 +2164,7 @@ def stoerste_nedboejning(nodes, elements, ele_forces, ele_segs, node_disps):
         I = float(el.get('Iz_cm4', 5000.0)) * 1e-8
         segs_y, segs_x = (ele_segs or {}).get(eid, ([], []))
         kurve = sl.boejningslinje(pl := ele_forces[eid], L, segs_y, segs_x,
-                                  E * I)
+                                  E * I, GAv=sl.forskydningsstivhed(el))
         di = node_disps.get(el['ni'], (0.0, 0.0, 0.0))
         dj = node_disps.get(el['nj'], (0.0, 0.0, 0.0))
         vi = -sa * float(di[0]) + ca * float(di[1])

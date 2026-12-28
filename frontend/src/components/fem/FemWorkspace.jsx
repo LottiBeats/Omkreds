@@ -2112,7 +2112,7 @@ export default function FemWorkspace({
                 {' '}(k<sub>def</sub> = {fmt(summary.sls.k_def, 2)}, ψ<sub>2</sub> = {fmt(summary.sls.psi_2, 1)})
               </span>
             ) : (
-              <small>Uden krybning (k<sub>def</sub>).</small>
+              <small>{summary?.sls_fejl ?? <>Uden krybning (k<sub>def</sub>).</>}</small>
             )}
           </div>
         )}

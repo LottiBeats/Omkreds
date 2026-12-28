@@ -3336,6 +3336,11 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 # En figur, der ikke kan tegnes, maa ikke vaelte beregningen.
                 pass
 
+        def _sls_fejl(exc):
+            summary['sls_fejl'] = ('Nedbøjningen i anvendelsesgrænsetilstanden '
+                                   f'kunne ikke beregnes: {exc}')
+            return [S('Anvendelsesgrænsetilstand'), N(summary['sls_fejl'])]
+
         def _sls_afsnit():
             """
             Anvendelsesgraensetilstanden: nedboejningen af de KARAKTERISTISKE
@@ -3367,7 +3372,7 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 lg, saet = sls_saet(
                     [t.model_dump() for t in data.load_cases],
                     paasatte_laster)
-                if not saet:
+                if not saet and not lg:
                     return [], None
             elif data.loads_sls_G or data.loads_sls_Q:
                 lg = [l.model_dump() for l in data.loads_sls_G]
@@ -3396,14 +3401,19 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 # -- vind kan loefte dér, hvor sne trykker -- og en lineaer
                 # loesning er millisekunder.
                 poster = [{**post, 'res': solve(nodes, elements, supports,
-                                                post['laster'], equal_dofs)}
+                                                post['laster'], equal_dofs),
+                           'res_kryb': (solve(nodes, elements, supports,
+                                              post['kryb'], equal_dofs)
+                                        if post.get('kryb') else None)}
                           for post in saet]
                 spaend = nb.Spaend(nodes, elements, supports, equal_dofs)
                 w = nb.vaerste_nedboejning(spaend, rG, poster, _k_def)
 
                 # Hele konstruktionens flytning under den karakteristiske last.
                 sum_flyt = None
-                for post in poster:
+                for post in poster or [{'res': {
+                        'node_disps': {n: [0.0] * 3 for n in rG['node_disps']},
+                        'ele_forces': {e: [0.0] * 6 for e in rG['ele_forces']}}}]:
                     kn = {n: [x + y for x, y in zip(rG['node_disps'][n],
                                                     post['res']['node_disps'][n])]
                           for n in rG['node_disps']}
@@ -3420,8 +3430,10 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                     for kk in ('ux', 'uy'):
                         if f[f'max_{kk}_mm'] > sum_flyt[f'max_{kk}_mm']:
                             sum_flyt[f'max_{kk}_mm'] = f[f'max_{kk}_mm']
-            except Exception:
-                return [], None
+            except Exception as exc:
+                # Afsnittet maa ikke forsvinde i stilhed: saa ligner en
+                # manglende nedboejning en, der ikke skulle eftervises.
+                return _sls_fejl(exc), None
             if not w:
                 return [], None
 
@@ -3466,9 +3478,9 @@ def calc_general_frame_fem(data: GenFrameFemInput):
             b += [
                  CALC_ROW('k_def', f'krybefaktor, anvendelsesklasse {data.service_class}',
                           f"{wf['k_def']:.2f}".replace('.', ',')),
-                 CALC_ROW('ψ₂', 'kvasi-permanent faktor',
-                          f"{wf['psi_2']:.2f}".replace('.', ',')),
-                 CALC_ROW('w_fin', '= w_G·(1 + k_def) + w_Q·(1 + ψ₂·k_def)',
+                 CALC_ROW('w_Q,kvasi', '= Σ ψ₂,i·w_Q,i, den varige del af de variable laster',
+                          _mm(wf['wQP'])),
+                 CALC_ROW('w_fin', '= w_G·(1 + k_def) + w_Q + k_def·w_Q,kvasi',
                           _mm(wf['w']))]
 
             gr_i = wi['L'] / data.limit_inst
@@ -3588,7 +3600,8 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 EI = float(el.get('E_GPa', 210.0)) * 1e6 * float(el.get('Iz_cm4', 5000.0)) * 1e-8
                 sy, sx = (r.get('ele_segs') or {}).get(eid, ([], []))
                 try:
-                    k = _sl.boejningslinje(pl, L, sy, sx, EI, n=96)
+                    k = _sl.boejningslinje(pl, L, sy, sx, EI, n=96,
+                                           GAv=_sl.forskydningsstivhed(el))
                 except Exception:
                     continue
                 ud[str(eid)] = [round(float(w), 7) for _, w in k[::6]]
@@ -3887,8 +3900,13 @@ def calc_general_frame_fem(data: GenFrameFemInput):
         # Anvendelsesgraensetilstanden staar sidst i afsnittet, som i en
         # haandskrevet beregning: foerst braendes der igennem paa
         # brudgraensen, saa eftervises nedboejningen.
-        _sls_blokke, _sls_tal = _sls_afsnit()
+        try:
+            _sls_blokke, _sls_tal = _sls_afsnit()
+        except Exception as exc:
+            _sls_blokke, _sls_tal = _sls_fejl(exc), None
         if _sls_blokke:
+            # Rapporten tager afsnittet herfra.
+            summary['sls_blokke'] = _sls_blokke
             result_blocks = list(result_blocks) + _sls_blokke
             summary['sls'] = _sls_tal
 
