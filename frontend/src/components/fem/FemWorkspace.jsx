@@ -2097,7 +2097,7 @@ export default function FemWorkspace({
           <div className="fem-legend fem-defl">
             {Object.entries(nedb).filter(([k]) => k && k.startsWith('sls')).map(([k, v]) => {
               const el = model.elements.find(e => e.id === v.elem_id)
-              const L = el ? memberSpan(model, el) : 0
+              const L = v.L_m ?? (el ? memberSpan(model, el) : 0)
               return (
                 <span key={k} title={v.combo}>
                   <b>{SITUATION_LABEL[k] ?? k}</b> w<sub>inst</sub> = {fmt(Math.abs(v.w_mm), 1)} mm

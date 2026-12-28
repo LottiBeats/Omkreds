@@ -33,7 +33,10 @@ const CALC_REVISION = {
   // som konstante over hele stangen med startværdien.
   // 7 — 2026-09-29: træsøjler i rammen eftervises om den stærke akse med
   // L_cr og om den svage med afstivningens længde (før den største om begge).
-  general_frame_fem: 7,
+  // 8 — 2026-12-28: laster på delte og vendte elementer, punktlastens størrelse,
+  // δ i globale komposanter fra anvendelseskombinationen og nedbøjningen regnet
+  // punkt for punkt mod spændets længde.
+  general_frame_fem: 8,
   // 2: den lukkede form regnede 1,35·g + 1,5·q med den varighed brugeren
   // valgte. 1,35 findes ikke i DK NA, og én fast kombination kan ikke være
   // dimensionsgivende for både et let og et tungt tag — k_mod afgør hvilken
