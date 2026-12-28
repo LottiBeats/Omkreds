@@ -228,9 +228,12 @@ def _w_i_punkt(segs, L, x):
     return ud
 
 
-def ekstremer(pl, L, segs_y, segs_x):
+def toppunkter(pl, L, segs_y, segs_x):
     """
-    Stoerste N, V og M langs stangen, med fortegn og sted -- EKSAKT.
+    De steder x, hvor N, V eller M kan have sit maksimum: sorteret, i [0, L].
+
+    Bruges baade af ekstremer() nedenfor og af kurverne i figurerne, saa
+    tabellen og tegningen har det samme maksimum.
 
     Foerste udgave proevede paa et jaevnt gitter. Det var forkert nok til at
     blive fanget: paa en tilfaeldig ramme gav den M = -4,69602 hvor PyNite gav
@@ -295,6 +298,16 @@ def ekstremer(pl, L, segs_y, segs_x):
         if abs(W1 - W0) > 1e-14 and W0 * W1 < 0:
             steder.add(x0 + bredde * (-W0) / (W1 - W0))
 
+    return sorted({min(max(x, 0.0), float(L)) for x in steder
+                   if -1e-9 <= x <= L + 1e-9})
+
+
+def ekstremer(pl, L, segs_y, segs_x):
+    """
+    Stoerste N, V og M langs stangen, med fortegn og sted -- EKSAKT.
+
+    Kandidaterne kommer fra toppunkter().
+    """
     def _stoerre(ny, hidtil):
         """
         Med et slip, saa et uafgjort ikke afgoeres af afrunding.
@@ -313,8 +326,7 @@ def ekstremer(pl, L, segs_y, segs_x):
 
     bedst = {'N_kN': 0.0, 'V_kN': 0.0, 'M_kNm': 0.0,
              'x_N_m': 0.0, 'x_V_m': 0.0, 'x_M_m': 0.0}
-    for x in sorted(v for v in steder if -1e-9 <= v <= L + 1e-9):
-        x = min(max(x, 0.0), L)
+    for x in toppunkter(pl, L, segs_y, segs_x):
         N, V, M = snitkraefter(pl, x, segs_y, segs_x, L)
         if _stoerre(N, bedst['N_kN']):
             bedst['N_kN'], bedst['x_N_m'] = N, x
