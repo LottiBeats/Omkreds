@@ -61,24 +61,29 @@ const lasterPaa = (el, L, state) => {
 /**
  * Hvor N, V eller M kan have sit maksimum. Samme regel som stanglaster.
  * toppunkter i backenden: lasten er stykkevis lineær, så M topper, hvor
- * V = 0, V, hvor den samlede last skifter fortegn, og ellers ved et knæk.
+ * V = 0, V og N, hvor den samlede last skifter fortegn, og ellers ved et knæk.
  * Alle laster regnes sammen; et toppunkt pr. last er et forkert sted.
  */
 function toppunkter(pl, L, segsY, segsX) {
   const klip = segsY.map(s => clip(s, L)).filter(Boolean)
-  const knaek = [0, L, ...klip.flatMap(s => [s[2], s[3]]), ...segsX.map(s => clip(s, L)).filter(Boolean).flatMap(s => [s[2], s[3]])]
+  const klipX = segsX.map(s => clip(s, L)).filter(Boolean)
+  const knaek = [0, L, ...klip.flatMap(s => [s[2], s[3]]), ...klipX.flatMap(s => [s[2], s[3]])]
   const xs = [...new Set(knaek)].sort((a, b) => a - b)
   const ud = [...xs]
   for (let i = 1; i < xs.length; i++) {
     const x0 = xs[i - 1], b = xs[i] - x0
     if (b <= 1e-12) continue
     // Den samlede last på stykket: W0 i starten, hældningen k.
-    let W0 = 0, k = 0
-    for (const [w1, w2, a, e] of klip) {
-      if (a > x0 + b / 2 || e < x0 + b / 2) continue
-      const h = (w2 - w1) / (e - a)
-      k += h; W0 += w1 + h * (x0 - a)
+    const samlet = (segs) => {
+      let W0 = 0, k = 0
+      for (const [w1, w2, a, e] of segs) {
+        if (a > x0 + b / 2 || e < x0 + b / 2) continue
+        const h = (w2 - w1) / (e - a)
+        k += h; W0 += w1 + h * (x0 - a)
+      }
+      return [W0, k]
     }
+    const [W0, k] = samlet(klip)
     const V0 = sectionForces(pl, x0, segsY, segsX, L).V
     const roed = []
     if (Math.abs(k) < 1e-14) { if (Math.abs(W0) > 1e-14) roed.push(-V0 / W0) }
@@ -87,6 +92,8 @@ function toppunkter(pl, L, segsY, segsX) {
       if (d >= 0) roed.push((-W0 + Math.sqrt(d)) / k, (-W0 - Math.sqrt(d)) / k)
       roed.push(-W0 / k)                                   // V's toppunkt
     }
+    const [WX, kx] = samlet(klipX)
+    if (Math.abs(kx) > 1e-14) roed.push(-WX / kx)          // N's toppunkt
     for (const u of roed) if (u > 0 && u < b) ud.push(x0 + u)
   }
   return ud

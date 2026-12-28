@@ -244,7 +244,8 @@ def toppunkter(pl, L, segs_y, segs_x):
 
         M: hvor V = 0            (dM/dx = V)  -- roedder i et andengradspolynomium
         V: hvor w = 0            (dV/dx = w)  -- hvor en trapezlast skifter fortegn
-        begge: afsnitsenderne og stangens to ender
+        N: hvor lasten langs stangen er 0
+        alle: afsnitsenderne og stangens to ender
 
     Det er samme fremgangsmaade som den gamle section_force_extremes, der loeste
     V_i + wy·x = 0 for den ene last, den kunne haandtere -- bare for et afsnit
@@ -297,6 +298,12 @@ def toppunkter(pl, L, segs_y, segs_x):
         # V's toppunkt: hvor den samlede last skifter fortegn.
         if abs(W1 - W0) > 1e-14 and W0 * W1 < 0:
             steder.add(x0 + bredde * (-W0) / (W1 - W0))
+
+        # N's toppunkt: det samme for lasten langs stangen.
+        wa = _w_i_punkt(segs_x, L, xa)
+        wb = _w_i_punkt(segs_x, L, xb)
+        if abs(wb - wa) > 1e-14 and wa * wb < 0:
+            steder.add(xa + (xb - xa) * (-wa) / (wb - wa))
 
     return sorted({min(max(x, 0.0), float(L)) for x in steder
                    if -1e-9 <= x <= L + 1e-9})
@@ -392,6 +399,24 @@ def forskydningsstivhed(el):
     """
     G, Av = el.get('G_GPa'), el.get('Av_cm2')
     return float(G) * 1e6 * float(Av) * 1e-4 if G and Av else None
+
+
+def laengdeslinje(pl, L, segs_y, segs_x, EA, n=100):
+    """
+    Flytningen LANGS stangen i forhold til korden: [(x, u)], nul i begge ender.
+
+    EA*u' = N(x). Er N konstant, er u korden selv; virker der last langs
+    stangen, buler u ud mellem enderne (p*L^2/8EA ved jaevn last). Samme
+    punkter som boejningslinje().
+    """
+    xs = [L * i / n for i in range(n + 1)]
+    if EA <= 0 or not segs_x:
+        return [(x, 0.0) for x in xs]
+    N = [snitkraefter(pl, x, segs_y, segs_x, L)[0] for x in xs]
+    u = [0.0]
+    for i in range(n):
+        u.append(u[-1] + 0.5 * (N[i] + N[i + 1]) * (L / n) / EA)
+    return [(x, ui - u[-1] * x / L) for x, ui in zip(xs, u)]
 
 
 def boejningslinje(pl, L, segs_y, segs_x, EI, n=100, GAv=None):

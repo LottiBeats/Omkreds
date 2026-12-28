@@ -18,7 +18,7 @@ from frame_load_cases import kombinationer_fra_laster
 
 # En ramme med egenvaegt, sne og vind fra to sider. Vindvarianterne udelukker
 # hinanden, saa der er to udvalg, og i hvert af dem er der to ledende --
-# altsaa 6.10a plus fire gange 6.10b.
+# altsaa 6.10a plus fire gange 6.10b, og sneen alene uden den medvirkende vind.
 LASTER = [
     {'type': 'udl', 'elem_id': 1, 'direction': 'vertical', 'value_kNm': 3.0,
      'virkning': 'permanent'},
@@ -60,7 +60,7 @@ def test_tabellen_er_den_samme_funktion_som_koerslen(client):
     assert r.status_code == 200, r.text
     fra_api = r.json()['kombinationer']
 
-    direkte = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2')
+    direkte = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2', gunstig_variabel=True)
 
     assert [k['name'] for k in fra_api] == [c['name'] for c in direkte]
     for a, b in zip(fra_api, direkte):
@@ -116,7 +116,7 @@ def test_konsekvensklassen_slaar_igennem(client):
 # ── 2. Fravalget ──────────────────────────────────────────────────────────────
 
 def test_fravalg_fjerner_netop_den_kombination(client):
-    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2')
+    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2', gunstig_variabel=True)
     fra = alle[1]['name']
 
     r = _kald(client, combo_fravalg=[fra])
@@ -129,7 +129,7 @@ def test_fravalg_fjerner_netop_den_kombination(client):
 
 def test_fravalget_staar_i_dokumentet(client):
     """Ellers ser kombinationstabellen komplet ud, selv om den ikke er det."""
-    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2')
+    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2', gunstig_variabel=True)
     fra = alle[1]['name']
 
     r = _kald(client, combo_fravalg=[fra])
@@ -147,7 +147,7 @@ def test_uden_fravalg_staar_der_ingenting_om_fravalg(client):
 
 def test_alt_fravalgt_er_ikke_en_tom_eftervisning(client):
     """Den skal afvises, ikke koere og se ud, som om der var regnet noget."""
-    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2')
+    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2', gunstig_variabel=True)
     r = _kald(client, combo_fravalg=[c['name'] for c in alle])
     assert r.status_code == 422
     assert 'slaaet fra' in r.text or 'slået fra' in r.text
@@ -159,7 +159,7 @@ def test_et_foraeldet_fravalg_falder_bort(client):
     Saa skal kombinationen koere. Den vej er den rigtige: en glemt
     udelukkelse giver en eftervisning for meget, ikke en for lidt.
     """
-    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2')
+    alle = kombinationer_fra_laster(LASTER, '6.10ab', 'CC2', gunstig_variabel=True)
     r = _kald(client, combo_fravalg=['6.10b (S — Snelast leder): 0.00G'])
     assert r.status_code == 200, r.text
     assert len(r.json()['_summary']['combinations']) == len(alle)

@@ -1416,6 +1416,7 @@ class TimberBeamInput(BaseModel):
     timber_grade:   str   = "C24"
     service_class:  int   = 1
     load_duration:  str   = "medium"
+    load_duration_V: str | None = None   # forskydningens varighed (FEM), None: som momentets
     # None: DK NA efter materialet -- 1,35 konstruktionstræ, 1,30 limtræ.
     gamma_M:        float | None = None
     # K_FI efter DS/EN 1990 DK NA: CC1 = 0,9 · CC2 = 1,0 · CC3 = 1,1.
@@ -1481,6 +1482,7 @@ def calc_timber_beam(data: TimberBeamInput):
             timber_grade  = data.timber_grade,
             service_class = data.service_class,
             load_duration = data.load_duration,
+            load_duration_V = data.load_duration_V,
             gamma_M       = data.gamma_M,
             K_FI          = data.K_FI,
             design_situation = data.design_situation,
@@ -3059,10 +3061,12 @@ def _kombiner_modellens_laster(loads, load_cases, method,
         from frame_load_cases import egne_kombinationer
         auto = [] if (kun_egne and egne) else kombinationer_af_tilfaelde(
             load_cases, loads, method, consequence_class, gunstig_egenlast,
-            kmod_varianter=kmod_varianter, anvendelse=True)
+            kmod_varianter=kmod_varianter, anvendelse=True,
+            gunstig_variabel=True)
         return auto + egne_kombinationer(load_cases, loads, egne or [])
     return kombinationer_fra_laster(
-        loads, method, consequence_class, gunstig_egenlast=gunstig_egenlast)
+        loads, method, consequence_class, gunstig_egenlast=gunstig_egenlast,
+        gunstig_variabel=True)
 
 
 class GenFrameKombiInput(BaseModel):

@@ -89,7 +89,7 @@ export default function TimberBeamBlock({ block, onChange, blocks = [] }) {
     if (!isGenFem) return { M: femSummary?.M_Ed_kNm, V: femSummary?.V_Ed_kN }
     if (!selElem) return {}
     if (timberGov && typeof timberGov.M_Ed_kNm === 'number') {
-      return { M: Math.abs(timberGov.M_Ed_kNm), V: Math.abs(timberGov.V_Ed_kN ?? selElem.V_max_kN), duration: timberGov.duration, combo: timberGov.combo }
+      return { M: Math.abs(timberGov.M_Ed_kNm), V: Math.abs(timberGov.V_Ed_kN ?? selElem.V_max_kN), duration: timberGov.duration, V_duration: timberGov.V_duration, combo: timberGov.combo }
     }
     const M = selEnd === 'i' ? Math.abs(selElem.M_i_kNm)
             : selEnd === 'j' ? Math.abs(selElem.M_j_kNm)
@@ -205,13 +205,15 @@ export default function TimberBeamBlock({ block, onChange, blocks = [] }) {
         // via max(E_d / k_mod) — not just max(E_d). EN 1995-1-1 §2.2.3.
         payload.uls_combinations = comboExp.uls_combinations ?? null
       } else if (source === 'fem' && femReady) {
-        const { M, V, duration, combo } = getFemMV()
+        const { M, V, duration, V_duration, combo } = getFemMV()
         payload.M_Ed_kNm_direct = M
         payload.V_Ed_kN_direct  = V
         payload.fem_label       = isGenFem
           ? `${selFem?.data?.title ?? 'Frame FEM'} — ${selElem?.label ?? ''}${combo ? ` — ${combo} (størst M/k_mod)` : ''}`
           : selFem?.data?.title ?? 'Beam FEM'
         // k_mod-varigheden følger den kombination, momentet kommer fra
+        // og forskydningens den kombination, den selv kommer fra.
+        if (V_duration) payload.load_duration_V = V_duration
         if (duration) payload.load_duration = duration
         else if (selElem?.M_duration) payload.load_duration = selElem.M_duration
       }

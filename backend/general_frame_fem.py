@@ -1236,7 +1236,8 @@ def _indhyl(elements, resultater):
         best = {'M': 0.0, 'M_combo': '', 'M_duration': 'short',
                 'V': 0.0, 'V_combo': '', 'V_duration': 'short',
                 'N': 0.0, 'N_combo': '', 'N_duration': 'short'}
-        timber_best = {sc: {'ratio': 0.0, 'M_Ed': 0.0, 'V_Ed': 0.0, 'dur': 'short', 'combo': ''}
+        timber_best = {sc: {'ratio': 0.0, 'M_Ed': 0.0, 'V_Ed': 0.0, 'dur': 'short', 'combo': '',
+                            'V_ratio': 0.0, 'V_dur': 'short', 'V_combo': ''}
                        for sc in (1, 2, 3)}
         for r in resultater:
             f = r['ele_forces'].get(eid, [0.0] * 6)
@@ -1259,8 +1260,12 @@ def _indhyl(elements, resultater):
                 kmod = _KMOD[sc].get(dur, 0.9)
                 ratio = M / kmod if kmod > 0 else 0.0
                 if ratio > timber_best[sc]['ratio']:
-                    timber_best[sc] = {'ratio': ratio, 'M_Ed': M, 'V_Ed': V,
-                                       'dur': dur, 'combo': r['name']}
+                    timber_best[sc].update(ratio=ratio, M_Ed=M, dur=dur, combo=r['name'])
+                # Forskydningen for sig: stoerste V/k_mod med sin egen
+                # varighed. Den hoerer sjaeldent til momentets kombination.
+                ratio = V / kmod if kmod > 0 else 0.0
+                if ratio > timber_best[sc]['V_ratio']:
+                    timber_best[sc].update(V_ratio=ratio, V_Ed=V, V_dur=dur, V_combo=r['name'])
         envelope[eid] = {
             'M_max_kNm':   round(best['M'], 3), 'M_combo': best['M_combo'], 'M_duration': best['M_duration'],
             'V_max_kN':    round(best['V'], 3), 'V_combo': best['V_combo'], 'V_duration': best['V_duration'],
@@ -1272,6 +1277,8 @@ def _indhyl(elements, resultater):
                 'V_Ed_kN':   round(timber_best[sc]['V_Ed'], 3),
                 'duration':  timber_best[sc]['dur'],
                 'combo':     timber_best[sc]['combo'],
+                'V_duration': timber_best[sc]['V_dur'],
+                'V_combo':   timber_best[sc]['V_combo'],
             }
             for sc in (1, 2, 3)
         }
@@ -1997,7 +2004,7 @@ def flytninger_langs_stang(el, pl, segs, dict_nodes, node_disps):
     afstanden fra i-enden.
 
     Knudeflytningerne giver korden; boejningslinjen giver nedhaenget imellem
-    dem. En gitterstang har kun korden.
+    dem og laengdeslinjen straekningen. En gitterstang har kun korden.
     """
     import stanglaster as sl
 
@@ -2013,20 +2020,23 @@ def flytninger_langs_stang(el, pl, segs, dict_nodes, node_disps):
     dj = node_disps.get(el['nj'], (0.0, 0.0, 0.0))
     if pl is None or el.get('type', 'beam') != 'beam':
         kurve = [(0.0, 0.0), (L, 0.0)]
+        langs = [0.0, 0.0]
     else:
         E = float(el.get('E_GPa', 210.0)) * 1e6        # GPa  -> kN/m2
         I = float(el.get('Iz_cm4', 5000.0)) * 1e-8     # cm4  -> m4
         segs_y, segs_x = segs or ([], [])
         kurve = sl.boejningslinje(pl, L, segs_y, segs_x, E * I,
                                   GAv=sl.forskydningsstivhed(el))
+        EA = E * float(el.get('A_cm2', 100.0)) * 1e-4
+        langs = [u for _, u in sl.laengdeslinje(pl, L, segs_y, segs_x, EA)]
 
     ud = []
-    for x, wb in kurve:
+    for (x, wb), ua in zip(kurve, langs):
         t = x / L
         ux = float(di[0]) + (float(dj[0]) - float(di[0])) * t
         uy = float(di[1]) + (float(dj[1]) - float(di[1])) * t
-        # Nedhaenget wb er i lokal y, (-sa, ca).
-        ud.append((x, ux - sa * wb, uy + ca * wb))
+        # Nedhaenget wb er i lokal y, (-sa, ca), og straekningen ua i lokal x.
+        ud.append((x, ux - sa * wb + ca * ua, uy + ca * wb + sa * ua))
     return ud
 
 

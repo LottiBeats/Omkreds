@@ -38,6 +38,8 @@ const CALC_REVISION = {
   // punkt for punkt mod spændets længde. Stålarealer af målene i stedet for vægten,
   // og katalogets vægte (egenlasten) rettet. Forskydningsdeformation for stænger
   // med tværsnit, og hver variabel last kryber med sin egen ψ₂.
+  // Gunstige medvirkende laster udelades (γ_Q = 0), ψ₀ = 0,6 og langtidslast for
+  // lager (kategori E), og træets forskydning med sin egen lastvarighed.
   general_frame_fem: 8,
   // 2: den lukkede form regnede 1,35·g + 1,5·q med den varighed brugeren
   // valgte. 1,35 findes ikke i DK NA, og én fast kombination kan ikke være

@@ -428,17 +428,20 @@ def test_varianten_bliver_dimensionsgivende_for_trae(client):
     assert trae['duration'] == 'short'
 
 
-def test_uden_varianterne_vaelges_den_gunstigere_kombination(client):
-    """Det, der var galt: den med vind vinder, fordi k_mod er 1,10."""
+def test_uden_varianterne_er_sneen_alene_stadig_med(client):
+    """Den medvirkende vind udelades også som gunstig last (γ_Q = 0, EN 1990
+    tabel A1.2), så kombinationen uden vind findes uanset k_mod-tilvalget. Før
+    vandt den med vind, fordi k_mod er 1,10."""
     r = client.post('/calc/general-frame-fem', json=dict(
         MODEL, title='Portalramme', loads=LASTER, load_cases=LASTTILFAELDE,
         service_class=1, kmod_varianter=False))
     trae = r.json()['_summary']['timber_envelope']['1']['1']
-    assert trae['duration'] == 'instant'
+    assert trae['duration'] == 'short'
 
 
-def test_forskellen_er_de_22_procent(client):
-    """M/k_mod med og uden varianterne — forskellen skal være reel."""
+def test_m_over_k_mod_er_den_samme_med_og_uden_varianterne(client):
+    """Sneen alene er dimensionsgivende i begge: 22,10/0,90 = 24,56. Før gav
+    kørslen uden varianterne 22,10/1,10 = 20,09, altså 22 % for lidt."""
     ud = {}
     for flag in (False, True):
         r = client.post('/calc/general-frame-fem', json=dict(
@@ -447,9 +450,8 @@ def test_forskellen_er_de_22_procent(client):
         t = r.json()['_summary']['timber_envelope']['1']['1']
         ud[flag] = abs(t['M_Ed_kNm']) / _KMOD_AK1[t['duration']]
 
-    assert ud[True] > ud[False] * 1.15, ud
     assert ud[True] == pytest.approx(22.10 / 0.90, abs=0.3)
-    assert ud[False] == pytest.approx(22.10 / 1.10, abs=0.3)
+    assert ud[False] == pytest.approx(22.10 / 0.90, abs=0.3)
 
 
 # ── 7. Anvendelsesgrænsetilstanden fra lasttilfældene ───────────────────────

@@ -27,6 +27,7 @@ import ModelSketch from './ModelSketch.jsx'
 import FemWorkspace from '../fem/FemWorkspace.jsx'
 import { createPortal } from 'react-dom'
 import { isStaleResult, hashCalcInputs } from '../../lib/calcState.js'
+import { soejleKandidater, traeSnitkraefter, varighedAfLed } from '../../lib/femEftervisning.js'
 import { STEEL_SECTIONS } from '../../lib/staalprofiler.js'
 
 /**
@@ -203,11 +204,16 @@ async function beamCheck(member, actions, settings, ltb = {}) {
   if (first.material === 'timber') {
     const dims = timberDims(first.section)
     if (!dims) return { skipped: 'tværsnit kan ikke læses' }
+    // Med kombinationer: største M/k_mod og største V/k_mod, hver med sin
+    // varighed. Uden: den varighed, brugeren har valgt.
+    const t = actions.timber?.[settings.service_class]
     const blocks = await calcTimberBeam({
-      ...common, b_mm: dims.b, h_mm: dims.h,
+      ...common,
+      ...(t ? { M_Ed_kNm_direct: t.M_Ed_kNm, V_Ed_kN_direct: t.V_Ed_kN, load_duration_V: t.V_duration } : {}),
+      b_mm: dims.b, h_mm: dims.h,
       timber_grade:  first.grade ?? 'C24',
       service_class: settings.service_class,
-      load_duration: actions.M_duration ?? settings.load_duration,
+      load_duration: t?.duration ?? settings.load_duration,
       compression_edge_restrained: bracing === 'continuous' && !egenLT,
       l_ef_m: bracing === 'continuous' && !egenLT ? null : Number(L_LT.toFixed(3)),
     })
@@ -252,9 +258,6 @@ function forcesPerCombination(member, states, lengthOf) {
   })
 }
 
-// k_mod for konstruktionstræ, kun til at vælge kandidatkombinationer.
-const KMOD_PICK = { permanent: 0.6, long: 0.7, medium: 0.8, short: 0.9, instant: 1.1 }
-
 /** Out-of-plane restraint of a member; the default is the usual case per material. */
 export function defaultBracing(material) { return material === 'timber' ? 'continuous' : 'nodes' }
 
@@ -298,17 +301,10 @@ async function checkMember(member, actions, settings, ctx = {}) {
     return { ...beam, mode: 'beam', tension: NtMax >= AXIAL_NOTE_KN ? NtMax : null }
   }
 
-  // Candidate combinations: most compression, most moment, and the largest
-  // combined share (divided by k_mod for timber). At most three checks.
-  const MMax = Math.max(1e-9, ...per.map(p => p.M))
+  // Hver kombination, der kan være den værste: ingen anden er mindst lige så
+  // stor i både N og M (for træ divideret med k_mod). Før blev højst tre prøvet.
   const timber = first.material === 'timber'
-  const score = p => (p.Nc / NcMax + p.M / MMax) / (timber ? (KMOD_PICK[p.duration] ?? 0.9) : 1)
-  const comp = per.filter(p => p.Nc >= AXIAL_NOTE_KN)
-  const picks = [...new Set([
-    comp.reduce((a, b) => (b.Nc > a.Nc ? b : a)),
-    comp.reduce((a, b) => (b.M > a.M ? b : a)),
-    comp.reduce((a, b) => (score(b) > score(a) ? b : a)),
-  ])]
+  const picks = soejleKandidater(per, timber, settings.service_class, AXIAL_NOTE_KN)
 
   // Buckling lengths: in plane from the analysis, out of plane from the restraint.
   const bl = ctx.bucklingLengths ?? {}
@@ -383,15 +379,6 @@ async function checkMember(member, actions, settings, ctx = {}) {
  * Done at render time, so results stored before this change are marked too.
  */
 const AXIAL_NOTE_KN = 0.5
-
-// k_mod for konstruktionstræ, EN 1995-1-1 tabel 3.1 — samme værdier som
-// backend/general_frame_fem.py bruger til at finde den dimensionerende
-// kombination. Bruges kun til at vælge mellem elementerne i et led.
-const KMOD_TIMBER = {
-  1: { permanent: 0.6, long: 0.7, medium: 0.8, short: 0.9, instant: 1.1 },
-  2: { permanent: 0.6, long: 0.7, medium: 0.8, short: 0.9, instant: 1.1 },
-  3: { permanent: 0.5, long: 0.55, medium: 0.65, short: 0.7, instant: 0.9 },
-}
 
 function withAxial(checks, exports) {
   if (!checks) return checks
@@ -2229,29 +2216,9 @@ export default function GeneralFrameFemBlock({ block, onChange, blocks = [], onA
         if (subElems.length === 0) return null
         const firstE = subElems[0]; const lastE = subElems[subElems.length - 1]
         const totalL = subElems.reduce((s, e) => s + e.L_m, 0)
-        // For timber: find sub-element with worst M/k_mod ratio (SC2 as representative)
-        // timber_envelope stores this per service class
-        // Sammenlignes på M/k_mod, ikke på M: det element med det største
-        // moment er ikke nødvendigvis det dimensionerende, hvis dets moment
-        // kommer fra en kortere lastvarighed.
-        const ratio = (te, sc) => te.M_Ed_kNm / (KMOD_TIMBER[sc]?.[te.duration] ?? 0.9)
-        let bestTimberSC2 = { M_Ed_kNm: 0, V_Ed_kN: 0, duration: 'short', combo: '' }
-        subElems.forEach(e => {
-          const te = timberEnvelope[e.id]?.[2]  // SC2
-          if (te && ratio(te, 2) > ratio(bestTimberSC2, 2)) bestTimberSC2 = te
-        })
-        const memberTimber = subElems.reduce((acc, e) => {
-          ;[1, 2, 3].forEach(sc => {
-            const te = timberEnvelope[e.id]?.[sc]
-            if (!te) return
-            const prev = acc[sc]
-            if (!prev || ratio(te, sc) > ratio(prev, sc)) acc[sc] = te
-          })
-          return acc
-        }, {})
-
-        // M_duration: from M/k_mod governing (SC2), fallback to plain M envelope
-        const bestMDuration = bestTimberSC2.duration ?? envelope[subElems[0]?.id]?.M_duration ?? 'short'
+        const ids = subElems.map(e => e.id)
+        const memberTimber = traeSnitkraefter(ids.map(id => timberEnvelope[id]))
+        const bestMDuration = varighedAfLed(timberEnvelope, envelope, ids, d.load_duration ?? 'medium')
 
         return {
           id:             1000 + mid,
@@ -2269,7 +2236,7 @@ export default function GeneralFrameFemBlock({ block, onChange, blocks = [], onA
           V_max_kN:       Math.max(...subElems.map(worstV)),
           N_max_kN:       Math.max(...subElems.map(worstN)),
           M_duration:     bestMDuration,
-          timber:         memberTimber,   // {1: {M_Ed_kNm, V_Ed_kN, duration, combo}, 2: ..., 3: ...}
+          timber:         memberTimber,   // {1: {M_Ed_kNm, duration, combo, V_Ed_kN, V_duration, V_combo}, 2: ..., 3: ...}
           M_i_kNm: firstE.M_i_kNm, V_i_kN: firstE.V_i_kN, N_i_kN: firstE.N_i_kN,
           M_j_kNm: lastE.M_j_kNm,  V_j_kN: lastE.V_j_kN,  N_j_kN: lastE.N_j_kN,
         }
@@ -2293,7 +2260,7 @@ export default function GeneralFrameFemBlock({ block, onChange, blocks = [], onA
             M_max_kNm:  worstM(e),
             V_max_kN:   worstV(e),
             N_max_kN:   worstN(e),
-            M_duration: envelope[e.id]?.M_duration ?? 'short',
+            M_duration: envelope[e.id]?.M_duration ?? d.load_duration ?? 'medium',
             timber:     timberEnvelope[e.id] ?? {},
             M_i_kNm: e.M_i_kNm, V_i_kN: e.V_i_kN, N_i_kN: e.N_i_kN,
             M_j_kNm: e.M_j_kNm, V_j_kN: e.V_j_kN, N_j_kN: e.N_j_kN,
