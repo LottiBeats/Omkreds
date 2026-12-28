@@ -117,9 +117,12 @@ export function pointToElement(ld, memberElems, nodesById) {
     if (ld.direction === 'perpendicular') v = -v
   }
   xe = Math.min(Math.max(xe, eps / 2), c.L - eps / 2)
+  // Intensiteten regnes af det afrundede stykke. Af ε selv manglede der op
+  // til 1 % af P, når x1 og x2 blev rundet hver sin vej.
+  const x1 = Math.max(0, round(xe - eps / 2)), x2 = round(xe + eps / 2)
   return [{
     type: 'udl', target: 'elem', elem_id: c.el.id, direction: ld.direction ?? 'vertical',
-    value_kNm: v / eps, x1: round(xe - eps / 2), x2: round(xe + eps / 2),
+    value_kNm: v / (Math.min(x2, c.L) - x1), x1, x2,
     lc: ld.lc, virkning: ld.virkning, variant: ld.variant,
     punkt_kN: v, punkt_x: round(xe),
   }]
