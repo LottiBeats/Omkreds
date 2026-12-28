@@ -29,9 +29,9 @@ def test_steel_lookup_is_forgiving_about_spelling():
 
 
 def test_steel_area_is_within_a_few_percent_of_the_table():
-    """IPE300 is 53.8 cm² in Euronorm; the CSV mass puts it slightly high."""
+    """IPE300 is 53.8 cm² in Euronorm."""
     A = resolve_steel('IPE300')['A_cm2']
-    assert A == pytest.approx(53.8, rel=0.03)
+    assert A == pytest.approx(53.8, rel=2e-3)
 
 
 def test_unknown_profile_raises_rather_than_defaulting():

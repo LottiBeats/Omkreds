@@ -35,7 +35,7 @@ const CALC_REVISION = {
   // L_cr og om den svage med afstivningens længde (før den største om begge).
   // 8 — 2026-12-28: laster på delte og vendte elementer, punktlastens størrelse,
   // δ i globale komposanter fra anvendelseskombinationen og nedbøjningen regnet
-  // punkt for punkt mod spændets længde.
+  // punkt for punkt mod spændets længde. Stålarealer af målene i stedet for vægten.
   general_frame_fem: 8,
   // 2: den lukkede form regnede 1,35·g + 1,5·q med den varighed brugeren
   // valgte. 1,35 findes ikke i DK NA, og én fast kombination kan ikke være
@@ -55,10 +55,13 @@ const CALC_REVISION = {
   // (HEB200: 515 i stedet for 642,5 cm³); anneks B: k_zy = 0,6·k_yy i
   // tabel B.1 og ingen nedre grænse ved λ̄_z < 0,4.
   steel_beam: 3,
-  steel_column: 3,
+  // steel_column 4 — 2026-12-28: arealet af målene i stedet for vægten (IPE og HEA
+  // var ca. 2 % for store, HEB360 og 400 op til 5,5 %).
+  steel_column: 4,
   // 2 — 2026-09-27: regnes af stålsøjlens eftervisning med DK NA-γ og
   // katalogets rettede W_pl,y.
-  beam_column: 2,
+  // 3 — 2026-12-28: samme arealer som stålsøjlen.
+  beam_column: 3,
   // 3: med snitkræfter fra en rammeberegning blev det største moment brugt med
   // varigheden fra netop den kombination -- ikke kombinationen med størst
   // M/k_mod, som FEM-kørslen allerede havde fundet (timber-indhyldningen).

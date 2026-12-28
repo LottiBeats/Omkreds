@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from section_catalog import get_steel_profile
+from section_catalog import get_steel_profile, steel_area_cm2
 from timber_grades import TIMBER_GRADE_DATA, normalize_timber_grade
 
 
@@ -75,14 +75,7 @@ def _rect_properties(b_mm: float, h_mm: float, E_GPa: float) -> dict:
 
 def resolve_steel(section: str, grade: str | None = None) -> dict:
     p = get_steel_profile(section)
-    # Area from the tabulated mass is the real area including root fillets;
-    # the idealised three-rectangle estimate is only a fallback.
-    weight = p.get('weight_kg_per_m') or 0.0
-    if weight > 0:
-        A_cm2 = weight / STEEL_DENSITY_KG_M3 * 1e4
-    else:
-        hw = max(p['h_mm'] - 2 * p['tf_mm'], 0.0)
-        A_cm2 = (2 * p['b_mm'] * p['tf_mm'] + hw * p['tw_mm']) / 100.0
+    A_cm2, _ = steel_area_cm2(p)
     return {
         'E_GPa':   STEEL_E_GPA,
         'A_cm2':   A_cm2,

@@ -220,8 +220,8 @@ which is the Danish NA value, not the Eurocode's recommended 1.0.
 
 **Why the weak axis differs by 0.3 %.** `steel_profiles.csv` carries h, b, t_w,
 t_f, W_pl,y, I_y and the weight — but no A and no I_z. `section_catalog.column_properties()`
-derives A from the weight (A = m/ρ, ρ = 7850 kg/m³), which reproduces the
-catalogue exactly (HEB120 → 3401 mm²), and I_z from the dimensions, which
+derives A from the dimensions including the root fillets, which reproduces the
+catalogue (HEB120 → 3401 mm²), and I_z from the dimensions, which
 ignores the root fillets and lands a few per mille low. For a column that is the
 safe side: smaller I_z → smaller i_z → higher slenderness → lower resistance. A
 test asserts the direction, not just the magnitude.
