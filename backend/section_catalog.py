@@ -134,7 +134,7 @@ def steel_area_cm2(p: dict) -> tuple[float, str]:
         A = 2·b·t_f + (h − 2·t_f)·t_w + (4 − π)·r²
 
     Vægten bruges kun for profiler uden kendt udrundingsradius (vinkelstål).
-    For IPE og de fleste HEA er katalogets vægt ca. 2 % større end ρ·A.
+    Tabellernes vægt er afrundet, så den giver et mindre nøjagtigt areal.
     """
     h, b, tw, tf = p['h_mm'], p['b_mm'], p['tw_mm'], p['tf_mm']
     r = p.get('r_mm')

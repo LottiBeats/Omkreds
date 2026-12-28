@@ -199,8 +199,8 @@ def test_punktlast_som_smalt_afsnit_og_egenvaegt():
     assert abs(s['max_moment_kNm'] - 10 * 2 * 4 / 6) < 1e-3
     assert s['loads_table'][0]['vaerdi'] == 'P = 10,00 kN, x = 2,00 m'
 
-    # Egenvaegt: IPE300 = 43,0 kg/m -> 0,4218 kN/m; uden lasttilfaelde og i LC1 (6.10a: 1,2).
-    g = 43.0 * 9.81 / 1000
+    # Egenvaegt: IPE300 = 42,2 kg/m -> 0,4140 kN/m, M = g·6²/8 = 1,863 kNm; uden lasttilfaelde og i LC1 (6.10a: 1,2).
+    g = 42.2 * 9.81 / 1000
     s = c.post('/api/calc/general-frame-fem', json={**base, 'loads': [], 'egenvaegt': {'lc': None}}).json()['_summary']
     assert abs(s['max_moment_kNm'] - g * 36 / 8) < 1e-3
     s = c.post('/api/calc/general-frame-fem', json={**base, 'loads': [], 'egenvaegt': {'lc': 1},
