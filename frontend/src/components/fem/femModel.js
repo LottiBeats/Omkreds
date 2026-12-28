@@ -85,11 +85,45 @@ export function projectOnElement(m, el, x, y) {
 const releaseAt = (rel, end) => rel === 'both' || rel === end
 const releaseOf = (s, e) => (s && e ? 'both' : s ? 'start' : e ? 'end' : 'none')
 
+const tal = (v, std) => (v == null || v === '' ? std : Number(v))
+const r6 = (v) => Math.round(v * 1e6) / 1e6
+
+/**
+ * En last på et element af længden L, delt i afstanden s fra i-enden:
+ * [lasten på første del, lasten på anden del], null hvor den ikke når ud.
+ *
+ * Før fik begge dele en kopi: en punktlast på 20 kN blev til 40, og en
+ * trapezlast begyndte forfra i den nye knude.
+ */
+function delElementlast(ld, s, L) {
+  if (ld.type === 'point') {
+    const a = tal(ld.a, L / 2)
+    return a <= s + 1e-9 ? [{ ...ld, a: r6(a) }, null] : [null, { ...ld, a: r6(a - s) }]
+  }
+  const x1 = tal(ld.x1, 0), x2 = tal(ld.x2, L)
+  const trapez = ld.value_end_kNm != null && ld.value_end_kNm !== ''
+  // Konstant over hele stangen: den samme last på begge dele.
+  if (!trapez && x1 <= 1e-9 && x2 >= L - 1e-9) return [ld, ld]
+  const w1 = tal(ld.value_kNm, 0), w2 = trapez ? Number(ld.value_end_kNm) : w1
+  const w = (x) => (x2 - x1 > 1e-12 ? w1 + (w2 - w1) * (x - x1) / (x2 - x1) : w1)
+  const del = (fra, til) => {
+    const a = Math.max(x1, fra), b = Math.min(x2, til)
+    if (b - a <= 1e-9) return null
+    const ud = { ...ld }
+    delete ud.x1; delete ud.x2
+    if (a - fra > 1e-9) ud.x1 = r6(a - fra)
+    if (til - b > 1e-9) ud.x2 = r6(b - fra)
+    if (trapez) { ud.value_kNm = r6(w(a)); ud.value_end_kNm = r6(w(b)) }
+    return ud
+  }
+  return [del(0, s), del(s, L)]
+}
+
 /**
  * Split an element at the point (x, y) on it: the first part keeps the id and
  * the start release, the second gets a new id and the end release. Both keep
- * the member_id, section and material. Loads aimed at the old element follow
- * both parts.
+ * the member_id, section and material. A load aimed at the old element is cut
+ * at the new node, so the two parts together carry what the one did.
  */
 export function splitElement(m, elemId, x, y) {
   const el = m.elements.find(e => e.id === elemId)
@@ -100,10 +134,13 @@ export function splitElement(m, elemId, x, y) {
   const first  = { ...el, nj: k, release: releaseOf(releaseAt(el.release, 'start'), false) }
   const second = { ...el, id: newId, ni: k, release: releaseOf(false, releaseAt(el.release, 'end')) }
   const elements = m1.elements.flatMap(e => (e.id === el.id ? [first, second] : [e]))
-  const loads = m1.loads.flatMap(l =>
-    ((l.target ?? 'elem') === 'elem' && l.elem_id === el.id && l.type !== 'nodal')
-      ? [l, { ...l, elem_id: newId }]
-      : [l])
+  const n1 = m1.nodes.find(n => n.id === el.ni), nk = m1.nodes.find(n => n.id === k)
+  const L = elementLength(m1, el), sk = Math.hypot(nk.x - n1.x, nk.y - n1.y)
+  const loads = m1.loads.flatMap(l => {
+    if ((l.target ?? 'elem') !== 'elem' || l.elem_id !== el.id || l.type === 'nodal') return [l]
+    const [a, b] = delElementlast(l, sk, L)
+    return [...(a ? [a] : []), ...(b ? [{ ...b, elem_id: newId }] : [])]
+  })
   return { model: { ...m1, elements, loads }, nodeId: k }
 }
 
