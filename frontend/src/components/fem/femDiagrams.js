@@ -93,6 +93,21 @@ export const SITUATION_LABEL = {
   sls_kvasi:          'Anvendelse, kvasipermanent',
 }
 
+/**
+ * Den lodrette flytning, resultatlinjen viser, og hvor den kommer fra.
+ * Serveren har valgt den: anvendelsens, når den er regnet (summary.flytning).
+ * max_uy_mm ved siden af M_max er fra brudkombinationen med størst moment.
+ */
+export function visteFlytning(summary) {
+  const f = summary?.flytning
+  if (!f) return { mm: summary?.max_uy_mm, art: null, kombination: summary?.kombination ?? null }
+  return {
+    mm: f.max_uy_mm,
+    art: SITUATION_LABEL[f.situation] ?? (f.situation === 'uls' ? 'Brud' : f.situation ?? null),
+    kombination: f.uy_kombination ?? null,
+  }
+}
+
 /** All the results a stored FEM block offers, as named states. */
 export function resultStates(summary) {
   if (!summary) return []

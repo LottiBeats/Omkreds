@@ -3162,9 +3162,11 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                                        make_figures, summarise, plot_model,
                                        compute_buckling_lengths, compute_alpha_cr,
                                        validate_model, stoerste_nedboejning,
+                                       flytning_pr_situation, vaelg_flytning,
                                        saml_charnierer)
         from section_resolver import apply_sections
         from calc_core import S, T, N, TBL, CALC_ROW, CheckContext
+        from pdf_builder import _flytning_sted
         import math
 
         nodes    = [n.model_dump() for n in data.nodes]
@@ -3675,6 +3677,13 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                                  'elem_id': n_eid, 'x_m': round(n_x, 3),
                                  'combo': r['name']}
             summary['nedboejning_pr_situation'] = nedb
+            # Snitkraefterne i hovedresultaterne er fra den dimensionsgivende
+            # brudkombination; flytningen er anvendelsens. Begge baerer navnet
+            # paa deres kombination.
+            summary['kombination'] = best_res['name']
+            summary['flytninger_pr_situation'] = flytning_pr_situation(
+                nodes, elements, all_results)
+            summary['flytning'] = vaelg_flytning(summary['flytninger_pr_situation'])
             summary['combinations']      = [r['name'] for r in all_results]
             summary['combo_figs']        = combo_figs   # [{name, figs:[defo,M,V,N], state}]
             # Reaktioner pr. lasttilfælde, karakteristisk (faktor 1,0): hvert
@@ -3790,14 +3799,30 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                 nodes, elements, supports, res['ele_forces'],
                 res['node_reactions'], equal_dofs,
             )
+            # Lasterne, som de er sat paa: uden kombination og uden situation.
+            _paasat = 'De påsatte laster'
+            summary['kombination'] = _paasat
+            _f = flytning_pr_situation(nodes, elements, [{**res, 'name': _paasat}])['uls']
+            _f.update(situation=None, situation_tekst='')
+            # Kommer lasterne fra en lastkombinationsblok, er det brudlasten,
+            # der er sat paa, og G_k og Q_k foelger med ved siden af. Saa er
+            # nedboejningen den karakteristiske.
+            if data.loads_sls_G or data.loads_sls_Q:
+                _rk = solve(nodes, elements, supports,
+                            [l.model_dump() for l in data.loads_sls_G + data.loads_sls_Q],
+                            equal_dofs)
+                _f = flytning_pr_situation(nodes, elements, [
+                    {**_rk, 'name': 'G_k + Q_k',
+                     'situation': 'sls_karakteristisk'}])['sls_karakteristisk']
+            summary['flytning'] = _f
             result_blocks = [
                 S(data.title),
                 T(f"{len(nodes)} nodes · {len(elements)} elements"),
                 TBL(["Result", "Value", "Location"], [
-                    ["Max δ_x", f"{summary['max_ux_mm']:.2f} mm",
-                     f"node {summary['max_ux_node']}"],
-                    ["Max δ_y", f"{summary['max_uy_mm']:.2f} mm",
-                     f"node {summary['max_uy_node']}"],
+                    [f"Max δ_x ({_f['ux_kombination']})", f"{_f['max_ux_mm']:.2f} mm",
+                     _flytning_sted(_f, 'ux')],
+                    [f"Max δ_y ({_f['uy_kombination']})", f"{_f['max_uy_mm']:.2f} mm",
+                     _flytning_sted(_f, 'uy')],
                     ["Max M",   f"{summary['max_moment_kNm']:.2f} kNm",
                      f"element {summary['max_moment_ele']}"],
                 ]),

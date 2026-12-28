@@ -19,7 +19,7 @@ import { calcGeneralFrameFem, previewGeneralFrameFem,
          kombinationerGeneralFrameFem,
          calcTimberBeam, calcSteelBeam,
          calcTimberColumn, calcSteelColumn } from '../../api/client.js'
-import { sampleElement } from '../fem/femDiagrams.js'
+import { sampleElement, visteFlytning } from '../fem/femDiagrams.js'
 import { maxUtilization, utilColor } from '../CalcResultView.jsx'
 import Field from './Field.jsx'
 import NumericInput from './NumericInput.jsx'
@@ -1295,6 +1295,8 @@ function ResultPanel({ figs, summary, onAddBlock, onAddBlocks, blockId, title,
     }
   }
 
+  const flyt = visteFlytning(summary)
+
   function generateA2() {
     if (!onAddBlocks) return
     const heading = title ?? '2D Frame FEM'
@@ -1374,8 +1376,10 @@ function ResultPanel({ figs, summary, onAddBlock, onAddBlocks, blockId, title,
           {summary.max_axial_ele != null && <>
             &nbsp;·&nbsp;N<sub>max</sub> = {fmt(summary.max_axial_kN)} kN
           </>}
+          {summary.kombination && <> ({summary.kombination})</>}
           &nbsp;·&nbsp;
-          δ<sub>y</sub> = {fmt(summary.max_uy_mm)} mm
+          δ<sub>y</sub> = {fmt(flyt.mm)} mm
+          {(flyt.art || flyt.kombination) && <> ({[flyt.art, flyt.kombination].filter(Boolean).join(': ')})</>}
         </span>
         <span style={{ flex: 1 }} />
         {onAddBlocks && (

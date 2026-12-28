@@ -2065,6 +2065,50 @@ def flytning_felter(u):
     return ud
 
 
+SITUATION_TEKST = {
+    'sls_karakteristisk': 'anvendelse, karakteristisk',
+    'sls_hyppig':         'anvendelse, hyppig',
+    'sls_kvasi':          'anvendelse, kvasipermanent',
+    'uls':                'brudgrænse',
+    'als_brand':          'ulykke, brand',
+    'als_oevrig':         'ulykke, øvrig',
+}
+
+
+def flytning_pr_situation(nodes, elements, resultater):
+    """
+    Den stoerste vandrette og lodrette flytning i hver dimensionerings-
+    situation, hver med navnet paa den kombination, den hoerer til. De to
+    retninger kan komme fra hver sin kombination.
+    """
+    ud = {}
+    for r in resultater:
+        sit = r.get('situation') or 'uls'
+        f = flytning_felter(stoerste_flytninger(
+            nodes, elements, r['ele_forces'], r.get('ele_segs'),
+            r['node_disps']))
+        d = ud.setdefault(sit, {'situation': sit,
+                                'situation_tekst': SITUATION_TEKST.get(sit, sit)})
+        for k in ('ux', 'uy'):
+            if f[f'max_{k}_mm'] > d.get(f'max_{k}_mm', -1.0):
+                d.update({n: v for n, v in f.items() if n.startswith(f'max_{k}_')})
+                d[f'{k}_kombination'] = r['name']
+    return ud
+
+
+def vaelg_flytning(pr_situation):
+    """
+    Den flytning, der skal staa som resultat: anvendelsens, naar den findes.
+
+    En nedboejning vurderes i anvendelsesgraensetilstanden. Er der kun regnet
+    brud, vises den stoerste derfra -- med det navn paa.
+    """
+    for sit in ('sls_karakteristisk', 'sls_hyppig', 'sls_kvasi', 'uls'):
+        if sit in pr_situation:
+            return pr_situation[sit]
+    return next(iter(pr_situation.values()), None)
+
+
 def nedboejning_langs_stang(el, pl, segs, dict_nodes, node_disps):
     """
     Bjaelkens boejningslinje i GLOBALE koordinater, som en liste af (x, y).
