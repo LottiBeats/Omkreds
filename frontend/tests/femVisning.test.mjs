@@ -19,3 +19,10 @@ test('påsatte laster uden kombination, og gemte resultater fra før', () => {
     { mm: 5, art: null, kombination: 'De påsatte laster' })
   assert.deepEqual(D.visteFlytning({ max_uy_mm: 5 }), { mm: 5, art: null, kombination: null })
 })
+
+test('gentegningen sender lastafsnittene med', () => {
+  const st = { ele_forces: { 1: [0, 1, 0, 0, 1, 0] }, ele_udl: { 1: [0, 0] }, ele_segs: { 1: [[[-10, -10, 1, 3]], []] }, node_disps: { 1: [0, 0, 0] } }
+  assert.deepEqual(D.tegnedata(st), st)
+  assert.deepEqual(D.tegnedata({ ...st, ele_bue: {}, reactions: {} }), st, 'intet andet med')
+  assert.deepEqual(D.tegnedata(null), { ele_forces: {}, ele_udl: {}, ele_segs: {}, node_disps: {} })
+})

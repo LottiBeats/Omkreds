@@ -19,7 +19,7 @@ import { calcGeneralFrameFem, previewGeneralFrameFem,
          kombinationerGeneralFrameFem,
          calcTimberBeam, calcSteelBeam,
          calcTimberColumn, calcSteelColumn } from '../../api/client.js'
-import { sampleElement, visteFlytning } from '../fem/femDiagrams.js'
+import { sampleElement, tegnedata, visteFlytning } from '../fem/femDiagrams.js'
 import { maxUtilization, utilColor } from '../CalcResultView.jsx'
 import Field from './Field.jsx'
 import NumericInput from './NumericInput.jsx'
@@ -1251,9 +1251,8 @@ function ResultPanel({ figs, summary, onAddBlock, onAddBlocks, blockId, title,
       const res = await overlayGeneralFrameFemDiagrams({
         nodes, elements, supports,
         serier: brug.map(cf => ({
-          navn:       cf.name,
-          ele_forces: cf.state?.ele_forces ?? {},
-          ele_udl:    cf.state?.ele_udl    ?? {},
+          navn: cf.name,
+          ...tegnedata(cf.state),
         })),
         scale: skala,
       })
@@ -1280,9 +1279,7 @@ function ResultPanel({ figs, summary, onAddBlock, onAddBlocks, blockId, title,
     try {
       const res = await redrawGeneralFrameFemDiagrams({
         nodes, elements, supports,
-        ele_forces: state.ele_forces ?? {},
-        ele_udl:    state.ele_udl    ?? {},
-        node_disps: state.node_disps ?? {},
+        ...tegnedata(state),
         scale: value,
       })
       setScaledFigs(f => ({ ...f, [key]: res._figs_b64 }))

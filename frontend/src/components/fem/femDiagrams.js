@@ -108,6 +108,17 @@ export function visteFlytning(summary) {
   }
 }
 
+/**
+ * Det, serveren skal bruge for at tegne et resultat igen. Dellaster,
+ * trapezlaster og punktlaster findes kun i ele_segs; ele_udl er (0, 0) for dem.
+ */
+export const tegnedata = (state) => ({
+  ele_forces: state?.ele_forces ?? {},
+  ele_udl:    state?.ele_udl    ?? {},
+  ele_segs:   state?.ele_segs   ?? {},
+  node_disps: state?.node_disps ?? {},
+})
+
 /** All the results a stored FEM block offers, as named states. */
 export function resultStates(summary) {
   if (!summary) return []

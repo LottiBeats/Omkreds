@@ -2898,6 +2898,19 @@ def preview_general_frame_fem(data: GenFrameFemInput):
                             detail=str(exc) + "\n" + traceback.format_exc())
 
 
+def _afsnit_ind(ele_segs):
+    """
+    Lastafsnittene fra et gemt resultat: {elem_id: (segs_y, segs_x)}.
+
+    None, naar de ikke er sendt med (et resultat fra foer de fandtes): saa
+    falder tegningen tilbage paa ele_udl.
+    """
+    if not ele_segs:
+        return None
+    return {int(k): tuple([tuple(float(t) for t in s) for s in akse] for akse in v)
+            for k, v in ele_segs.items() if len(v) == 2}
+
+
 class GenFrameRedrawInput(BaseModel):
     """
     Everything the diagrams need and nothing the solver needs.
@@ -2911,6 +2924,9 @@ class GenFrameRedrawInput(BaseModel):
     supports:   list[GenFrameSupportIn]  = []
     ele_forces: dict[str, list[float]]   = {}   # {elem_id: [Ni,Vi,Mi,Nj,Vj,Mj]}
     ele_udl:    dict[str, list[float]]   = {}   # {elem_id: [wy, wx]} as eleLoad
+    # {elem_id: [segs_y, segs_x]}, segment = [w1, w2, a, b]. Partial, trapezoidal
+    # and point loads exist only here; ele_udl is (0, 0) for them.
+    ele_segs:   dict[str, list[list[list[float]]]] = {}
     node_disps: dict[str, list[float]]   = {}   # {node_id: [ux, uy, rz]}
     scale:      float                    = 1.0
 
@@ -2945,7 +2961,8 @@ def redraw_general_frame_fem(data: GenFrameRedrawInput):
 
         return {"_figs_b64": render_all(nodes, elements, supports, ele_forces,
                                         ele_udl, node_disps, ref_size,
-                                        scale=scale)}
+                                        scale=scale,
+                                        ele_segs=_afsnit_ind(data.ele_segs))}
     except Exception as exc:
         raise HTTPException(status_code=422,
                             detail=str(exc) + "\n" + traceback.format_exc())
@@ -2957,6 +2974,7 @@ class GenFrameOverlaySerie(BaseModel):
     navn:       str                    = ""
     ele_forces: dict[str, list[float]] = {}
     ele_udl:    dict[str, list[float]] = {}
+    ele_segs:   dict[str, list[list[list[float]]]] = {}   # som i GenFrameRedrawInput
 
 
 class GenFrameOverlayInput(BaseModel):
@@ -3005,6 +3023,7 @@ def overlay_general_frame_fem(data: GenFrameOverlayInput):
             'ele_forces': {int(k): list(v) for k, v in s.ele_forces.items()},
             'ele_udl':    {int(k): (float(v[0]), float(v[1]))
                            for k, v in s.ele_udl.items() if len(v) >= 2},
+            'ele_segs':   _afsnit_ind(s.ele_segs),
         } for i, s in enumerate(data.serier)]
 
         xs = [n['x'] for n in nodes]; ys = [n['y'] for n in nodes]
@@ -3614,7 +3633,8 @@ def calc_general_frame_fem(data: GenFrameFemInput):
                     nodes, elements, supports,
                     [{'navn':       r['name'],
                       'ele_forces': r['ele_forces'],
-                      'ele_udl':    r.get('ele_udl', {})}
+                      'ele_udl':    r.get('ele_udl', {}),
+                      'ele_segs':   r.get('ele_segs', {})}
                      for r in brud],
                     ref_size, scale)
 
